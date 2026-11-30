@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
         	'pbvs_node = pbvs_control.pbvs_control_node:main',
+            'pbvs_driver = pbvs_control.pbvs_driver_node:main',
         ],
     },
 )
