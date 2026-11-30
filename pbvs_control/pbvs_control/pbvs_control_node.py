@@ -3,9 +3,8 @@ import rclpy
 from rclpy.node import Node
 
 from builtin_interfaces.msg import Duration
-from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Bool, Float64MultiArray
+from std_msgs.msg import Bool, Float32MultiArray, Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from .ik_module import Planar2DOFIK, wrap_to_pi
@@ -17,7 +16,7 @@ class SmoothPBVSControllerNode(Node):
 
         # --- 1. 로봇 기구 파라미터 (URDF 반영) ---
         self.L1 = 0.143                 # joint1 ~ joint2 거리 (m)
-        self.L2 = 0.102                 # joint2 ~ 카메라 중심 거리 (m, 실측 후 보정)
+        self.L2 = 0.102                 # joint2 ~ 카메라 중심 거리 (m)
         self.camera_yaw_offset = 0.0    # 카메라 장착 각도 오프셋 (rad)
 
         # --- 2. PBVS 및 부드러운 제어 파라미터 ---
@@ -29,7 +28,7 @@ class SmoothPBVSControllerNode(Node):
         self.max_vel_rad_s = np.deg2rad(45.0)   # 최대 관절 회전 속도 (rad/s)
         self.marker_timeout = 0.5               # 마커 미수신 시 정지 타임아웃 (초)
 
-        # --- 3. 토픽명 및 조인트 이름 설정 (YAML/URDF 반영) ---
+        # --- 3. 토픽명 및 조인트 이름 설정 ---
         MARKER_POSE_TOPIC = "/aruco/marker_pose"
         MARKER_DETECTED_TOPIC = "/aruco/detected"
         JOINT_STATE_TOPIC = "/joint_states"
@@ -52,7 +51,7 @@ class SmoothPBVSControllerNode(Node):
         self.last_marker_time = None
 
         # --- 5. ROS 2 통신 및 타이머 ---
-        self.create_subscription(PoseStamped, MARKER_POSE_TOPIC, self.marker_callback, 10)
+        self.create_subscription(Float32MultiArray, MARKER_POSE_TOPIC, self.marker_callback, 10)
         self.create_subscription(Bool, MARKER_DETECTED_TOPIC, self.marker_detected_callback, 10)
         self.create_subscription(JointState, JOINT_STATE_TOPIC, self.joint_state_callback, 10)
 
@@ -76,10 +75,13 @@ class SmoothPBVSControllerNode(Node):
             self.filt_x_cam = None
             self.filt_z_cam = None
 
-    def marker_callback(self, msg: PoseStamped):
-        """인식 파트에서 마커의 카메라 기준 순수 3D 위치(m) 수신 및 EMA 필터링"""
-        raw_x = float(msg.pose.position.x)
-        raw_z = float(msg.pose.position.z)
+    def marker_callback(self, msg: Float32MultiArray):
+        """인식 파트에서 마커의 카메라 기준 [x, z] (m) 수신 및 EMA 필터링"""
+        if len(msg.data) < 2:
+            return
+
+        raw_x = float(msg.data[0])
+        raw_z = float(msg.data[1])
 
         if self.filt_x_cam is None:
             self.filt_x_cam = raw_x
@@ -98,7 +100,7 @@ class SmoothPBVSControllerNode(Node):
         self.sim_delta_pub.publish(delta_msg)
 
     def publish_joint_trajectory(self, next_theta1: float, next_theta2: float, d_theta1: float, d_theta2: float):
-        """JointTrajectoryController로 목표 각도 발행"""
+        """구동 노드 / JointTrajectoryController로 목표 각도 발행"""
         traj = JointTrajectory()
         traj.header.stamp = self.get_clock().now().to_msg()
         traj.joint_names = [self.theta1_name, self.theta2_name]
@@ -122,7 +124,6 @@ class SmoothPBVSControllerNode(Node):
             self.publish_sim_delta(0.0, 0.0)
             return
 
-        # 마커 유실 워치독: 타임아웃 초과 시 이동 중단
         elapsed = (self.get_clock().now() - self.last_marker_time).nanoseconds * 1e-9
         if elapsed > self.marker_timeout:
             self.get_logger().warn("Marker timeout -> holding position", throttle_duration_sec=1.0)
@@ -133,7 +134,7 @@ class SmoothPBVSControllerNode(Node):
         e_fwd = self.filt_z_cam - self.target_dist
         e_lat = -self.filt_x_cam
 
-        # 2. 데드존 이내면 정지 (미세 떨림 방지)
+        # 2. 데드존 이내면 정지
         if abs(e_fwd) < self.deadband and abs(e_lat) < self.deadband:
             self.get_logger().info("Inside deadband -> stop", throttle_duration_sec=1.0)
             self.publish_sim_delta(0.0, 0.0)
@@ -163,10 +164,7 @@ class SmoothPBVSControllerNode(Node):
             throttle_duration_sec=0.5,
         )
 
-        # 5. Gazebo JointTrajectoryController로 목표 각도 발행
         self.publish_joint_trajectory(next_theta1, next_theta2, d_theta1, d_theta2)
-
-        # 6. 조인트 이동량 발행 (실시간 시뮬레이션 시각화용)
         self.publish_sim_delta(d_theta1, d_theta2)
 
 
@@ -184,14 +182,3 @@ def main(args=None):
 
 if __name__ == "__main__":
     main()
-```[cite: 6, 7]
-
----
-
-### 3. 실행 후 바로 확인해 볼 것
-
-빌드(`colcon build --packages-select pbvs_control --symlink-install`) 후 실행했을 때 터미널에 어떤 로그가 뜨는지 봐주세요[cite: 6].
-* `Waiting for /joint_states...`가 뜨면 `/joint_states` 발행 쪽 문제입니다[cite: 6].
-* `e_fwd=... | d1=...` 로그가 정상적으로 찍히는데도 팔만 안 움직이면, **명령 토픽(`/joint_trajectory_controller/joint_trajectory`)이나 컨트롤러 상태(`ros2 control list_controllers`)** 쪽에서 명령을 안 받고 있는 겁니다[cite: 6].
-
-실행했을 때 터미널에 뜨는 로그나 `ros2 control list_controllers` 결과를 알려주면 바로 원인 짚어드릴게요.
