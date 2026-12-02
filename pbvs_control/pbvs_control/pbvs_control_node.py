@@ -17,12 +17,12 @@ class SmoothPBVSControllerNode(Node):
         # --- 1. 로봇 기구 및 현장 보정 파라미터 ---
         self.declare_parameter("L1", 0.143)
         self.declare_parameter("L2", 0.102)
-        self.declare_parameter("camera_yaw_offset_deg", 0.0)  # 링크2 기준 카메라 장착 각도 (deg)
-        self.declare_parameter("invert_x", False)               # 카메라 상하 반전 장착 시 True
-        self.declare_parameter("target_dist", 0.10)             # 목표 거리 (m)
-        self.declare_parameter("kp", 0.08)                      # 비례 게인 (하향)
-        self.declare_parameter("control_hz", 10.0)              # 제어 주기 (Hz)
-        self.declare_parameter("max_vel_deg_s", 5.0)            # 최대 관절 속도 (deg/s, 초저속)
+        self.declare_parameter("camera_yaw_offset_deg", 0.0)
+        self.declare_parameter("invert_x", False)
+        self.declare_parameter("target_dist", 0.10)             # 목표 거리 10cm (m)
+        self.declare_parameter("kp", 0.15)                      # 비례 게인
+        self.declare_parameter("control_hz", 10.0)              # 제어 루프 주기 (Hz)
+        self.declare_parameter("max_vel_deg_s", 12.0)           # 최대 관절 회전 속도 (deg/s)
 
         self.L1 = float(self.get_parameter("L1").value)
         self.L2 = float(self.get_parameter("L2").value)
@@ -71,9 +71,8 @@ class SmoothPBVSControllerNode(Node):
 
         self.timer = self.create_timer(self.dt, self.control_loop)
         self.get_logger().info(
-            f"PBVS Controller ready (max_vel={np.rad2deg(self.max_vel_rad_s):.1f} deg/s, "
-            f"kp={self.kp}, yaw_offset={np.rad2deg(self.camera_yaw_offset):.1f} deg, "
-            f"invert_x={self.invert_x})"
+            f"PBVS Controller ready (target={self.target_dist:.2f}m, "
+            f"max_vel={np.rad2deg(self.max_vel_rad_s):.1f} deg/s, kp={self.kp})"
         )
 
     def joint_state_callback(self, msg: JointState):
@@ -139,7 +138,7 @@ class SmoothPBVSControllerNode(Node):
             self.publish_sim_delta(0.0, 0.0)
             return
 
-        # 1. 오차 계산 (목표: 정면 30cm, 좌우 0cm)
+        # 1. 오차 계산 (목표: 정면 10cm, 좌우 0cm)
         e_fwd = self.filt_z_cam - self.target_dist
         e_lat = -self.filt_x_cam
 
