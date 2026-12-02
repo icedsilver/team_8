@@ -156,9 +156,10 @@ class SmoothPBVSControllerNode(Node):
             np.clip(wrap_to_pi(raw_theta2 - self.curr_theta2), -self.max_step_rad, self.max_step_rad)
         )
 
-        next_theta1 = wrap_to_pi(self.curr_theta1 + d_theta1)
-        next_theta2 = wrap_to_pi(self.curr_theta2 + d_theta2)
-
+        # wrap_to_pi 제거: ±pi 경계에서 360도 반전 급발진 방지
+        next_theta1 = self.curr_theta1 + d_theta1
+        next_theta2 = self.curr_theta2 + d_theta2
+        
         self.get_logger().info(
             f"e_fwd={e_fwd:.3f}, e_lat={e_lat:.3f} | d1={d_theta1:.4f}, d2={d_theta2:.4f} -> next=({next_theta1:.3f}, {next_theta2:.3f})",
             throttle_duration_sec=0.5,
