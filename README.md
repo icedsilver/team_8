@@ -118,3 +118,6 @@ ros2 topic echo /aruco/detected --once
 [INFO] [1796195871.933761127] [smooth_pbvs_controller]: e_fwd=-0.117, e_lat=0.028 | d1=0.0262, d2=-0.0262 -> next=(-0.002, -0.125)
 [INFO] [1796195932.266151612] [smooth_pbvs_controller]: e_fwd=2.044, e_lat=0.798 | d1=0.0262, d2=-0.0262 -> next=(2.275, 2.465)
 [INFO] [1796195932.799455408] [smooth_pbvs_controller]: e_fwd=2.005, e_lat=0.785 | d1=0.0262, d2=-0.0262 -> next=(2.275, 2.465)
+
+ros2 run pbvs_control pbvs_driver
+ros2 topic pub --once /joint_trajectory_controller/joint_trajectory trajectory_msgs/msg/JointTrajectory "{joint_names: ['joint1', 'joint2'], points: [{positions: [0.15, 1.571]}]}"
