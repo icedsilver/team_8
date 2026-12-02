@@ -101,3 +101,19 @@ ros2 topic echo /aruco/detected --once
 [INFO] [1796194701.498847068] [smooth_pbvs_controller]: e_fwd=0.022, e_lat=-0.126 | d1=0.0262, d2=-0.0262 -> next=(-1.794, 3.119)
 
 
+
+
+
+
+[WARN] [1796195733.632552713] [smooth_pbvs_controller]: Waiting for /joint_states (joint1, joint2)...
+[INFO] [1796195860.899629271] [smooth_pbvs_controller]: e_fwd=-0.146, e_lat=-0.006 | d1=-0.0262, d2=0.0262 -> next=(-0.026, 1.597)
+[INFO] [1796195861.432911478] [smooth_pbvs_controller]: e_fwd=-0.090, e_lat=-0.051 | d1=-0.0262, d2=0.0089 -> next=(-0.026, 1.580)
+[INFO] [1796195863.466074960] [smooth_pbvs_controller]: e_fwd=-0.036, e_lat=-0.056 | d1=-0.0262, d2=-0.0262 -> next=(-0.026, 1.544)
+[INFO] [1796195863.966466515] [smooth_pbvs_controller]: e_fwd=-0.009, e_lat=-0.020 | d1=-0.0148, d2=-0.0262 -> next=(-0.015, 1.544)
+[INFO] [1796195864.499910856] [smooth_pbvs_controller]: e_fwd=-0.011, e_lat=-0.009 | d1=-0.0185, d2=-0.0050 -> next=(-0.019, 1.566)
+[INFO] [1796195865.032980829] [smooth_pbvs_controller]: e_fwd=-0.025, e_lat=-0.011 | d1=-0.0262, d2=0.0135 -> next=(-0.026, 1.585)
+[INFO] [1796195865.566292055] [smooth_pbvs_controller]: e_fwd=-0.027, e_lat=-0.016 | d1=-0.0262, d2=0.0072 -> next=(-0.026, 1.578)
+[INFO] [1796195871.332999135] [smooth_pbvs_controller]: e_fwd=-0.098, e_lat=-0.003 | d1=0.0262, d2=-0.0262 -> next=(0.121, -0.024)
+[INFO] [1796195871.933761127] [smooth_pbvs_controller]: e_fwd=-0.117, e_lat=0.028 | d1=0.0262, d2=-0.0262 -> next=(-0.002, -0.125)
+[INFO] [1796195932.266151612] [smooth_pbvs_controller]: e_fwd=2.044, e_lat=0.798 | d1=0.0262, d2=-0.0262 -> next=(2.275, 2.465)
+[INFO] [1796195932.799455408] [smooth_pbvs_controller]: e_fwd=2.005, e_lat=0.785 | d1=0.0262, d2=-0.0262 -> next=(2.275, 2.465)
