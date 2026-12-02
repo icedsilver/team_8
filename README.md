@@ -159,3 +159,6 @@ ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p m
 
 
 [INFO] [1796199063.849067634] [hardware_motor_driver]: Direct serial driver started on /dev/ttyACM0 @ 9600 (tx_hz=10.0, max_vel=18.0 deg/s)
+
+source ~/ros2_ws/install/setup.bash
+ros2 topic echo /joint_states --once
