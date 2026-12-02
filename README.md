@@ -156,3 +156,6 @@ ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p m
 [INFO] [1796198690.188591529] [smooth_pbvs_controller]: e_fwd=0.078, e_lat=-0.056 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
 [INFO] [1796198690.988623011] [smooth_pbvs_controller]: e_fwd=0.094, e_lat=-0.064 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
 [INFO] [1796198691.488723529] [smooth_pbvs_controller]: e_fwd=0.087, e_lat=-0.037 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+
+
+[INFO] [1796199063.849067634] [hardware_motor_driver]: Direct serial driver started on /dev/ttyACM0 @ 9600 (tx_hz=10.0, max_vel=18.0 deg/s)
