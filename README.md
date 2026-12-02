@@ -204,3 +204,7 @@ source ~/ros2_ws/install/setup.bash
 ros2 run pbvs_control pbvs_driver
 
 ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
+
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+ros2 node list
