@@ -19,7 +19,7 @@ class SmoothPBVSControllerNode(Node):
         self.declare_parameter("L2", 0.102)
         self.declare_parameter("camera_yaw_offset_deg", 0.0)
         self.declare_parameter("invert_x", False)
-        self.declare_parameter("target_dist", 0.10)             # 목표 거리 10cm (m)
+        self.declare_parameter("target_dist", 0.20)             # 목표 거리 10cm (m)
         self.declare_parameter("kp", 0.15)                      # 비례 게인
         self.declare_parameter("control_hz", 10.0)              # 제어 루프 주기 (Hz)
         self.declare_parameter("max_vel_deg_s", 12.0)           # 최대 관절 회전 속도 (deg/s)
