@@ -346,3 +346,44 @@ source ~/ros2_ws/install/setup.bash
 ros2 node list
 ros2 topic info /joint_trajectory_controller/joint_trajectory -v
 
+
+
+
+aruco_detector_node_realsense
+/camera/camera
+/hardware_motor_driver
+/rqt_gui_cpp_node_12284
+/smooth_pbvs_controller
+Type: trajectory_msgs/msg/JointTrajectory
+
+Publisher count: 1
+
+Node name: smooth_pbvs_controller
+Node namespace: /
+Topic type: trajectory_msgs/msg/JointTrajectory
+Endpoint type: PUBLISHER
+GID: 01.0f.ee.26.58.35.88.fc.00.00.00.00.00.00.14.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 1
+
+Node name: hardware_motor_driver
+Node namespace: /
+Topic type: trajectory_msgs/msg/JointTrajectory
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.ee.26.64.35.e4.c7.00.00.00.00.00.00.11.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
