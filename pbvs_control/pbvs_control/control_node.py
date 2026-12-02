@@ -19,15 +19,16 @@ class ControlNode(Node):
         l2 = float(self.declare_parameter('l2', 0.102).value)
         self.ik = Planar2DOFIK(L1=l1, L2=l2, margin=0.002)
 
-        # 유지 거리 20 cm (0.20 m)
+        # 카메라와 마커 유지 거리: 20 cm (0.20 m)
         self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
 
-        # 추종 속도 및 부드러움 파라미터
-        self.kp_dist = float(self.declare_parameter('kp_dist', 0.75).value)
-        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.75).value)
+        # 빠른 추종 + 부드러운 감속/필터 파라미터
+        self.kp_dist = float(self.declare_parameter('kp_dist', 0.70).value)
+        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.70).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.09).value)
-        self.deadband_m = float(self.declare_parameter('deadband_m', 0.007).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.08).value)
+        self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
+        self.deadband_m = float(self.declare_parameter('deadband_m', 0.006).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
@@ -105,10 +106,18 @@ class ControlNode(Node):
         elapsed_sec = (self.get_clock().now() - self.last_marker_time).nanoseconds * 1e-9
         return elapsed_sec <= self.marker_timeout
 
+    def _soft_gain(self, err: float, kp: float) -> float:
+        # 오차가 작을수록 완만하게 감속해 목표 근처 튐 방지
+        scale = min(1.0, abs(err) / 0.08)
+        effective_kp = kp * (0.35 + 0.65 * scale)
+        return effective_kp * err
+
     def _smooth_step(self, current: float, target: float) -> float:
         diff = wrap_to_pi(target - current)
-        # 목표 각도에 가까워질수록 스텝을 줄여 부드럽게 안착
-        adaptive_cap = min(self.max_step_rad, max(0.003, 0.5 * abs(diff)))
+        if abs(diff) < 1e-4:
+            return current
+        # 잔여 각도가 작으면 부드럽게 감속, 크면 max_step_rad까지 추종
+        adaptive_cap = min(self.max_step_rad, max(self.min_step_rad, 0.45 * abs(diff)))
         step = max(-adaptive_cap, min(adaptive_cap, diff))
         return wrap_to_pi(current + step)
 
@@ -122,14 +131,13 @@ class ControlNode(Node):
             err_dist = self.filt_z - self.desired_z
             err_lat = self.filt_x
 
-            # 미세 오차 데드밴드로 제자리 떨림 억제
             if abs(err_dist) < self.deadband_m:
                 err_dist = 0.0
             if abs(err_lat) < self.deadband_m:
                 err_lat = 0.0
 
-            delta_radial = self.forward_sign * self.kp_dist * err_dist * dt
-            delta_tangential = self.left_sign * self.kp_lateral * err_lat * dt
+            delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
+            delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
 
             _, _, phi = self.ik.forward_kinematics(self.q1_curr, self.q2_curr)
             dx = delta_radial * float(np.cos(phi)) - delta_tangential * float(np.sin(phi))
