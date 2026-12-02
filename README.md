@@ -35,6 +35,7 @@ install(PROGRAMS
 cd ~/ros2_ws
 
 chmod +x src/twolink_gazebo/scripts/joint_publisher.py
+
 chmod +x src/twolink_gazebo/scripts/dummy_data_publisher.py
 
 터미널 1: ros2 run pbvs_control pbvs_node
@@ -251,3 +252,8 @@ effort: []
 source /opt/ros/humble/setup.bash
 source ~/ros2_ws/install/setup.bash
 ros2 topic echo /joint_states --once
+
+----------------------------------------------------
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p max_vel_deg_s:=12.0
