@@ -13,7 +13,7 @@ class HardwareMotorDriverNode(Node):
     def __init__(self):
         super().__init__("hardware_motor_driver")
 
-        # --- 시리얼 및 안전 파라미터 ---
+        # --- 시리얼 및 구동 파라미터 ---
         self.declare_parameter("port", "/dev/ttyACM0")
         self.declare_parameter("baudrate", 9600)
         self.declare_parameter("cmd_topic", "/joint_trajectory_controller/joint_trajectory")
@@ -23,9 +23,9 @@ class HardwareMotorDriverNode(Node):
         self.declare_parameter("min_angle_rad", -2.8)
         self.declare_parameter("max_angle_rad", 2.8)
         self.declare_parameter("tx_hz", 10.0)
-        self.declare_parameter("max_vel_deg_s", 5.0)     # 초저속 안전 테스트 속도 (deg/s)
-        self.declare_parameter("j1_sign", 1.0)           # joint1 회전 방향 반전 시 -1.0
-        self.declare_parameter("j2_sign", 1.0)           # joint2 회전 방향 반전 시 -1.0
+        self.declare_parameter("max_vel_deg_s", 12.0)     # 구동 속도 12 deg/s
+        self.declare_parameter("j1_sign", 1.0)
+        self.declare_parameter("j2_sign", 1.0)
         self.declare_parameter("arduino_in_degrees", False)
 
         self.port = str(self.get_parameter("port").value).strip()
@@ -60,7 +60,7 @@ class HardwareMotorDriverNode(Node):
         self.timer = self.create_timer(1.0 / self.tx_hz, self.serial_cycle)
         self.get_logger().info(
             f"Direct serial driver started on {self.port} @ {self.baudrate} "
-            f"(tx_hz={self.tx_hz}, max_vel={max_vel_deg_s} deg/s, signs=({self.j1_sign}, {self.j2_sign}))"
+            f"(tx_hz={self.tx_hz}, max_vel={max_vel_deg_s} deg/s)"
         )
 
     def _open_serial(self):
