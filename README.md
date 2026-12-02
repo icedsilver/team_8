@@ -166,3 +166,36 @@ ros2 topic echo /joint_states --once
 WARNING: topic [/joint_states] does not appear to be published yet
 Could not determine the type for the passed topic
 
+aruco/detected
+/aruco/image
+/aruco/marker_pose
+/camera/camera/color/camera_info
+/camera/camera/color/image_raw
+/camera/camera/color/image_raw/compressed
+/camera/camera/color/image_raw/compressedDepth
+/camera/camera/color/image_raw/theora
+/camera/camera/color/metadata
+/camera/camera/depth/camera_info
+/camera/camera/depth/image_rect_raw
+/camera/camera/depth/image_rect_raw/compressed
+/camera/camera/depth/image_rect_raw/compressedDepth
+/camera/camera/depth/image_rect_raw/theora
+/camera/camera/depth/metadata
+/camera/camera/extrinsics/depth_to_color
+/camera/camera/extrinsics/depth_to_infra1
+/camera/camera/extrinsics/depth_to_infra2
+/camera/camera/infra1/camera_info
+/camera/camera/infra1/image_rect_raw
+/camera/camera/infra1/image_rect_raw/compressed
+/camera/camera/infra1/image_rect_raw/compressedDepth
+/camera/camera/infra1/image_rect_raw/theora
+/camera/camera/infra1/metadata
+/camera/camera/infra2/camera_info
+/camera/camera/infra2/image_rect_raw
+/camera/camera/infra2/image_rect_raw/compressed
+/camera/camera/infra2/image_rect_raw/compressedDepth
+/camera/camera/infra2/image_rect_raw/theora
+/camera/camera/infra2/metadata
+/parameter_events
+/rosout
+/tf_static
