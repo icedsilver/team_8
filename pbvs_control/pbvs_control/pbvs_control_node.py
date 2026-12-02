@@ -19,7 +19,7 @@ class SmoothPBVSControllerNode(Node):
         self.declare_parameter("L2", 0.102)
         self.declare_parameter("camera_yaw_offset_deg", 0.0)  # 링크2 기준 카메라 장착 각도 (deg)
         self.declare_parameter("invert_x", False)               # 카메라 상하 반전 장착 시 True
-        self.declare_parameter("target_dist", 0.30)             # 목표 거리 (m)
+        self.declare_parameter("target_dist", 0.10)             # 목표 거리 (m)
         self.declare_parameter("kp", 0.08)                      # 비례 게인 (하향)
         self.declare_parameter("control_hz", 10.0)              # 제어 주기 (Hz)
         self.declare_parameter("max_vel_deg_s", 5.0)            # 최대 관절 속도 (deg/s, 초저속)
