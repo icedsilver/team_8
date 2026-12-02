@@ -341,4 +341,8 @@ ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p m
 [INFO] [1796201207.124386064] [smooth_pbvs_controller]: e_fwd=0.135, e_lat=0.007 | d1=0.0209, d2=-0.0209 -> next=(0.072, -0.038)
 
 
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+ros2 node list
+ros2 topic info /joint_trajectory_controller/joint_trajectory -v
 
