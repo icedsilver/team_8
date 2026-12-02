@@ -127,3 +127,32 @@ ros2 run pbvs_control pbvs_driver --ros-args -p max_vel_deg_s:=12.0
 
 # 터미널 2: 제어기 (목표 거리 10cm, kp 0.15)
 ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p max_vel_deg_s:=20.0
+
+
+
+
+[INFO] [1796198520.023043216] [smooth_pbvs_controller]: PBVS Controller ready (target=0.10m, max_vel=12.0 deg/s, kp=0.15)
+[INFO] [1796198677.288575748] [smooth_pbvs_controller]: e_fwd=0.442, e_lat=-0.251 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198678.388476476] [smooth_pbvs_controller]: e_fwd=0.463, e_lat=-0.174 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198678.988572628] [smooth_pbvs_controller]: e_fwd=0.437, e_lat=-0.130 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198679.488670421] [smooth_pbvs_controller]: e_fwd=0.367, e_lat=-0.055 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198679.988959016] [smooth_pbvs_controller]: e_fwd=0.273, e_lat=-0.025 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198680.588514940] [smooth_pbvs_controller]: e_fwd=0.221, e_lat=-0.024 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198681.088755882] [smooth_pbvs_controller]: e_fwd=0.188, e_lat=-0.024 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198681.688504626] [smooth_pbvs_controller]: e_fwd=0.177, e_lat=-0.026 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198682.188556114] [smooth_pbvs_controller]: e_fwd=0.184, e_lat=-0.013 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198682.688602140] [smooth_pbvs_controller]: e_fwd=0.184, e_lat=0.011 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198683.288544028] [smooth_pbvs_controller]: e_fwd=0.175, e_lat=0.039 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198683.888624043] [smooth_pbvs_controller]: e_fwd=0.162, e_lat=0.056 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198684.488533044] [smooth_pbvs_controller]: e_fwd=0.148, e_lat=0.070 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198684.989347278] [smooth_pbvs_controller]: e_fwd=0.141, e_lat=0.082 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198686.189335187] [smooth_pbvs_controller]: e_fwd=0.127, e_lat=0.084 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198686.789411883] [smooth_pbvs_controller]: e_fwd=0.126, e_lat=0.048 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198687.388572188] [smooth_pbvs_controller]: e_fwd=0.138, e_lat=0.038 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198687.988588513] [smooth_pbvs_controller]: e_fwd=0.159, e_lat=0.025 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198688.489037015] [smooth_pbvs_controller]: e_fwd=0.119, e_lat=0.001 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198689.088574764] [smooth_pbvs_controller]: e_fwd=0.073, e_lat=-0.018 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198689.588823761] [smooth_pbvs_controller]: e_fwd=0.068, e_lat=-0.035 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198690.188591529] [smooth_pbvs_controller]: e_fwd=0.078, e_lat=-0.056 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198690.988623011] [smooth_pbvs_controller]: e_fwd=0.094, e_lat=-0.064 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
+[INFO] [1796198691.488723529] [smooth_pbvs_controller]: e_fwd=0.087, e_lat=-0.037 | d1=0.0209, d2=-0.0209 -> next=(0.018, 1.550)
