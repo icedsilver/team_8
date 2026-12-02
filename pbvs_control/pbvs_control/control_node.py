@@ -6,7 +6,7 @@ from rclpy.node import Node
 from std_msgs.msg import Bool, Float32MultiArray
 from twolink_msgs.msg import CMD, XYpos
 
-from ik_module import Planar2DOFIK, wrap_to_pi
+from .ik_module import Planar2DOFIK, wrap_to_pi
 
 
 class ControlNode(Node):
