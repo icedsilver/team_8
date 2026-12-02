@@ -121,3 +121,9 @@ ros2 topic echo /aruco/detected --once
 
 ros2 run pbvs_control pbvs_driver
 ros2 topic pub --once /joint_trajectory_controller/joint_trajectory trajectory_msgs/msg/JointTrajectory "{joint_names: ['joint1', 'joint2'], points: [{positions: [0.15, 1.571]}]}"
+
+# 터미널 1: 드라이버 (12 deg/s)
+ros2 run pbvs_control pbvs_driver --ros-args -p max_vel_deg_s:=12.0
+
+# 터미널 2: 제어기 (목표 거리 10cm, kp 0.15)
+ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p max_vel_deg_s:=20.0
