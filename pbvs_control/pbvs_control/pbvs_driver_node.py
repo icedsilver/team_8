@@ -123,17 +123,14 @@ class HardwareMotorDriverNode(Node):
         self.has_command = True
 
     def encode_serial_frame(self, j1_rad: float, j2_rad: float) -> bytes:
-        phi = j1_rad + j2_rad
-        xdes = self.L1 * math.cos(j1_rad) + self.L2 * math.cos(phi)
-        ydes = self.L1 * math.sin(j1_rad) + self.L2 * math.sin(phi)
-
+        """keyboard_command.py / sub_serial.py 규격과 100% 일치 (xdes=0, ydes=0 고정)"""
         q1_out = math.degrees(j1_rad) if self.arduino_in_degrees else j1_rad
         q2_out = math.degrees(j2_rad) if self.arduino_in_degrees else j2_rad
 
         return b"f" + struct.pack(
             "<8f",
-            float(round(xdes, 4)),
-            float(round(ydes, 4)),
+            0.0,
+            0.0,
             0.0,
             0.0,
             float(round(q1_out, 4)),
@@ -141,7 +138,7 @@ class HardwareMotorDriverNode(Node):
             0.0,
             0.0,
         )
-
+        
     def serial_cycle(self):
         if self.ser is None:
             return
