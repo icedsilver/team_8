@@ -199,3 +199,6 @@ aruco/detected
 /parameter_events
 /rosout
 /tf_static
+
+source ~/ros2_ws/install/setup.bash
+ros2 run pbvs_control pbvs_driver
