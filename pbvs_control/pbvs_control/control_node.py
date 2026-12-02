@@ -23,10 +23,10 @@ class ControlNode(Node):
         self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
 
         # 추종 속도 및 부드러움 파라미터
-        self.kp_dist = float(self.declare_parameter('kp_dist', 0.55).value)
-        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.55).value)
+        self.kp_dist = float(self.declare_parameter('kp_dist', 0.75).value)
+        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.75).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.40).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.06).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.08).value)
         self.deadband_m = float(self.declare_parameter('deadband_m', 0.004).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
