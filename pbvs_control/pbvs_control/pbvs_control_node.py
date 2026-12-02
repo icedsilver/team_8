@@ -14,21 +14,32 @@ class SmoothPBVSControllerNode(Node):
     def __init__(self):
         super().__init__("smooth_pbvs_controller")
 
-        # --- 1. 로봇 기구 파라미터 (URDF 반영) ---
-        self.L1 = 0.143                 # joint1 ~ joint2 거리 (m)
-        self.L2 = 0.102                 # joint2 ~ 카메라 중심 거리 (m)
-        self.camera_yaw_offset = 0.0    # 카메라 장착 각도 오프셋 (rad)
+        # --- 1. 로봇 기구 및 현장 보정 파라미터 ---
+        self.declare_parameter("L1", 0.143)
+        self.declare_parameter("L2", 0.102)
+        self.declare_parameter("camera_yaw_offset_deg", 0.0)  # 링크2 기준 카메라 장착 각도 (deg)
+        self.declare_parameter("invert_x", False)               # 카메라 상하 반전 장착 시 True
+        self.declare_parameter("target_dist", 0.30)             # 목표 거리 (m)
+        self.declare_parameter("kp", 0.08)                      # 비례 게인 (하향)
+        self.declare_parameter("control_hz", 10.0)              # 제어 주기 (Hz)
+        self.declare_parameter("max_vel_deg_s", 5.0)            # 최대 관절 속도 (deg/s, 초저속)
 
-        # --- 2. PBVS 및 부드러운 제어 파라미터 ---
-        self.target_dist = 0.30                 # 목표 거리 30cm (m)
-        self.kp = 0.25                          # 비례 게인
-        self.deadband = 0.008                   # 정지 허용 오차 (8mm)
-        self.filter_alpha = 0.3                 # EMA 저역통과 필터 계수
-        self.control_hz = 30.0                  # 제어 루프 주기 (Hz)
-        self.max_vel_rad_s = np.deg2rad(45.0)   # 최대 관절 회전 속도 (rad/s)
-        self.marker_timeout = 0.5               # 마커 미수신 시 정지 타임아웃 (초)
+        self.L1 = float(self.get_parameter("L1").value)
+        self.L2 = float(self.get_parameter("L2").value)
+        self.camera_yaw_offset = np.deg2rad(
+            float(self.get_parameter("camera_yaw_offset_deg").value)
+        )
+        self.invert_x = bool(self.get_parameter("invert_x").value)
+        self.target_dist = float(self.get_parameter("target_dist").value)
+        self.kp = float(self.get_parameter("kp").value)
+        self.control_hz = float(self.get_parameter("control_hz").value)
+        self.max_vel_rad_s = np.deg2rad(float(self.get_parameter("max_vel_deg_s").value))
 
-        # --- 3. 토픽명 및 조인트 이름 설정 ---
+        self.deadband = 0.008        # 정지 허용 오차 (8mm)
+        self.filter_alpha = 0.15     # EMA 저역통과 필터 계수
+        self.marker_timeout = 0.5    # 마커 미수신 시 정지 타임아웃 (초)
+
+        # --- 2. 토픽명 및 조인트 이름 설정 ---
         MARKER_POSE_TOPIC = "/aruco/marker_pose"
         MARKER_DETECTED_TOPIC = "/aruco/detected"
         JOINT_STATE_TOPIC = "/joint_states"
@@ -38,7 +49,7 @@ class SmoothPBVSControllerNode(Node):
         self.theta1_name = "joint1"
         self.theta2_name = "joint2"
 
-        # --- 4. 내부 객체 및 상태 변수 ---
+        # --- 3. 내부 객체 및 상태 변수 ---
         self.ik = Planar2DOFIK(self.L1, self.L2)
         self.max_step_rad = self.max_vel_rad_s / self.control_hz
         self.dt = 1.0 / self.control_hz
@@ -50,7 +61,7 @@ class SmoothPBVSControllerNode(Node):
         self.filt_z_cam = None
         self.last_marker_time = None
 
-        # --- 5. ROS 2 통신 및 타이머 ---
+        # --- 4. ROS 2 통신 및 타이머 ---
         self.create_subscription(Float32MultiArray, MARKER_POSE_TOPIC, self.marker_callback, 10)
         self.create_subscription(Bool, MARKER_DETECTED_TOPIC, self.marker_detected_callback, 10)
         self.create_subscription(JointState, JOINT_STATE_TOPIC, self.joint_state_callback, 10)
@@ -59,28 +70,29 @@ class SmoothPBVSControllerNode(Node):
         self.sim_delta_pub = self.create_publisher(Float64MultiArray, SIM_DELTA_TOPIC, 10)
 
         self.timer = self.create_timer(self.dt, self.control_loop)
-        self.get_logger().info("Smooth PBVS Controller Node initialized.")
+        self.get_logger().info(
+            f"PBVS Controller ready (max_vel={np.rad2deg(self.max_vel_rad_s):.1f} deg/s, "
+            f"kp={self.kp}, yaw_offset={np.rad2deg(self.camera_yaw_offset):.1f} deg, "
+            f"invert_x={self.invert_x})"
+        )
 
     def joint_state_callback(self, msg: JointState):
-        """현재 관절 각도(rad) 수신 — 이름 기반 매핑"""
         name_to_pos = dict(zip(msg.name, msg.position))
         if self.theta1_name in name_to_pos and self.theta2_name in name_to_pos:
             self.curr_theta1 = float(name_to_pos[self.theta1_name])
             self.curr_theta2 = float(name_to_pos[self.theta2_name])
 
     def marker_detected_callback(self, msg: Bool):
-        """마커 검출 여부 수신 — 마커가 사라지면 필터 초기화"""
         self.marker_detected = bool(msg.data)
         if not self.marker_detected:
             self.filt_x_cam = None
             self.filt_z_cam = None
 
     def marker_callback(self, msg: Float32MultiArray):
-        """인식 파트에서 마커의 카메라 기준 [x, z] (m) 수신 및 EMA 필터링"""
         if len(msg.data) < 2:
             return
 
-        raw_x = float(msg.data[0])
+        raw_x = -float(msg.data[0]) if self.invert_x else float(msg.data[0])
         raw_z = float(msg.data[1])
 
         if self.filt_x_cam is None:
@@ -94,13 +106,11 @@ class SmoothPBVSControllerNode(Node):
         self.last_marker_time = self.get_clock().now()
 
     def publish_sim_delta(self, d_theta1: float, d_theta2: float):
-        """시뮬레이션 파트로 조인트 이동량(rad) 발행"""
         delta_msg = Float64MultiArray()
         delta_msg.data = [float(d_theta1), float(d_theta2)]
         self.sim_delta_pub.publish(delta_msg)
 
     def publish_joint_trajectory(self, next_theta1: float, next_theta2: float, d_theta1: float, d_theta2: float):
-        """구동 노드 / JointTrajectoryController로 목표 각도 발행"""
         traj = JointTrajectory()
         traj.header.stamp = self.get_clock().now().to_msg()
         traj.joint_names = [self.theta1_name, self.theta2_name]
@@ -114,7 +124,6 @@ class SmoothPBVSControllerNode(Node):
         self.cmd_pub.publish(traj)
 
     def control_loop(self):
-        """30Hz 고정 주기 제어 루프"""
         if self.curr_theta1 is None or self.curr_theta2 is None:
             self.get_logger().warn("Waiting for /joint_states (joint1, joint2)...", throttle_duration_sec=1.0)
             self.publish_sim_delta(0.0, 0.0)
@@ -156,10 +165,9 @@ class SmoothPBVSControllerNode(Node):
             np.clip(wrap_to_pi(raw_theta2 - self.curr_theta2), -self.max_step_rad, self.max_step_rad)
         )
 
-        # wrap_to_pi 제거: ±pi 경계에서 360도 반전 급발진 방지
         next_theta1 = self.curr_theta1 + d_theta1
         next_theta2 = self.curr_theta2 + d_theta2
-        
+
         self.get_logger().info(
             f"e_fwd={e_fwd:.3f}, e_lat={e_lat:.3f} | d1={d_theta1:.4f}, d2={d_theta2:.4f} -> next=({next_theta1:.3f}, {next_theta2:.3f})",
             throttle_duration_sec=0.5,
