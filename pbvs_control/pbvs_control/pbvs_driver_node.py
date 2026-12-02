@@ -19,7 +19,7 @@ class HardwareMotorDriverNode(Node):
     def __init__(self):
         super().__init__("hardware_motor_driver")
 
-        # --- 시리얼 및 로봇 파라미터 (sub_serial.py / URDF 기준) ---
+        # --- 시리얼 및 로봇 파라미터 ---
         self.declare_parameter("port", "/dev/ttyACM0")
         self.declare_parameter("baudrate", 9600)
         self.declare_parameter("cmd_topic", "/joint_trajectory_controller/joint_trajectory")
@@ -30,7 +30,8 @@ class HardwareMotorDriverNode(Node):
         self.declare_parameter("L2", 0.102)
         self.declare_parameter("min_angle_rad", -math.pi)
         self.declare_parameter("max_angle_rad", math.pi)
-        self.declare_parameter("tx_hz", 15.0)
+        self.declare_parameter("tx_hz", 10.0)            # 9600bps 왕복 시간(~75ms) 대비 안전 주기
+        self.declare_parameter("max_vel_deg_s", 12.0)    # 램핑 최대 속도 (deg/s)
         self.declare_parameter("arduino_in_degrees", False)
 
         self.port = str(self.get_parameter("port").value).strip()
@@ -43,11 +44,16 @@ class HardwareMotorDriverNode(Node):
         self.L2 = float(self.get_parameter("L2").value)
         self.min_angle_rad = float(self.get_parameter("min_angle_rad").value)
         self.max_angle_rad = float(self.get_parameter("max_angle_rad").value)
-        tx_hz = float(self.get_parameter("tx_hz").value)
+        self.tx_hz = float(self.get_parameter("tx_hz").value)
+        max_vel_deg_s = float(self.get_parameter("max_vel_deg_s").value)
         self.arduino_in_degrees = bool(self.get_parameter("arduino_in_degrees").value)
+
+        self.max_step_rad = math.radians(max_vel_deg_s) / self.tx_hz
 
         self.target_j1_rad = 0.0
         self.target_j2_rad = 0.0
+        self.cmd_j1_rad = 0.0
+        self.cmd_j2_rad = 0.0
         self.has_command = False
         self.initialized_from_hw = False
         self.ser = None
@@ -60,28 +66,40 @@ class HardwareMotorDriverNode(Node):
             self.create_publisher(XYpos, "robot_state", 10) if HAS_TWOLINK_MSGS else None
         )
 
-        self.timer = self.create_timer(1.0 / tx_hz, self.serial_cycle)
+        self.timer = self.create_timer(1.0 / self.tx_hz, self.serial_cycle)
         self.get_logger().info(
             f"Hardware motor driver started on {self.port} @ {self.baudrate} "
-            f"(sub: {cmd_topic}, pub: {joint_state_topic})"
+            f"(tx_hz={self.tx_hz}, max_vel={max_vel_deg_s} deg/s)"
         )
 
     def _open_serial(self):
         try:
-            self.ser = serial.Serial(self.port, self.baudrate, timeout=0.15)
-            # 아두이노 시리얼 오픈 시 자동 리셋 대기 및 잔여 버퍼 정리
-            time.sleep(2.0)
+            # timeout을 0.5초로 넉넉히 두어 응답 중간 끊김 방지
+            self.ser = serial.Serial(self.port, self.baudrate, timeout=0.5, write_timeout=0.5)
+            time.sleep(2.5)  # 아두이노 리셋 완료 대기
             self.ser.reset_input_buffer()
             self.ser.reset_output_buffer()
         except serial.SerialException as e:
             self.get_logger().error(f"시리얼 포트 열기 실패 ({self.port}): {e}")
             raise
 
+    def _recover_serial_sync(self, reason: str):
+        """전송 중인 잔여 바이트가 모두 도착할 때까지 기다린 뒤 버퍼 초기화"""
+        self.get_logger().warn(f"{reason} -> waiting 150ms & flushing buffers", throttle_duration_sec=1.0)
+        time.sleep(0.15)
+        self.ser.reset_input_buffer()
+        self.ser.reset_output_buffer()
+
     def _clamp_rad(self, angle_rad: float) -> float:
         return max(self.min_angle_rad, min(self.max_angle_rad, float(angle_rad)))
 
+    def _ramp_step(self, current: float, target: float) -> float:
+        diff = target - current
+        if abs(diff) <= self.max_step_rad:
+            return target
+        return current + math.copysign(self.max_step_rad, diff)
+
     def trajectory_callback(self, msg: JointTrajectory):
-        """PBVS 제어 노드에서 목표 관절 각도(rad) 수신"""
         if not msg.points:
             return
 
@@ -105,10 +123,6 @@ class HardwareMotorDriverNode(Node):
         self.has_command = True
 
     def encode_serial_frame(self, j1_rad: float, j2_rad: float) -> bytes:
-        """
-        sub_serial.py 프로토콜 (총 33바이트):
-        b'f' (1B) + [xdes, ydes, 0.0, 0.0, q1des, q2des, 0.0, 0.0] (float32 x 8 = 32B)
-        """
         phi = j1_rad + j2_rad
         xdes = self.L1 * math.cos(j1_rad) + self.L2 * math.cos(phi)
         ydes = self.L1 * math.sin(j1_rad) + self.L2 * math.sin(phi)
@@ -129,24 +143,43 @@ class HardwareMotorDriverNode(Node):
         )
 
     def serial_cycle(self):
-        """아두이노 패킷 송신 후 32바이트 상태 수신 및 /joint_states 발행"""
         if self.ser is None:
             return
 
         try:
-            payload = self.encode_serial_frame(self.target_j1_rad, self.target_j2_rad)
-            self.ser.write(payload)
+            if self.initialized_from_hw:
+                self.cmd_j1_rad = self._ramp_step(self.cmd_j1_rad, self.target_j1_rad)
+                self.cmd_j2_rad = self._ramp_step(self.cmd_j2_rad, self.target_j2_rad)
 
+            # 송신 직전 잔여 RX 데이터 정리 후 33바이트 송신 완료 보장
+            if self.ser.in_waiting > 0:
+                self.ser.reset_input_buffer()
+
+            payload = self.encode_serial_frame(self.cmd_j1_rad, self.cmd_j2_rad)
+            self.ser.write(payload)
+            self.ser.flush()
+
+            # 32바이트 응답 수신 대기
             raw = self.ser.read(32)
             if len(raw) < 32:
-                self.ser.reset_input_buffer()
-                self.get_logger().warn(
-                    f"Incomplete serial feedback ({len(raw)}/32 bytes) -> buffer reset",
-                    throttle_duration_sec=1.0,
-                )
+                self._recover_serial_sync(f"Incomplete serial feedback ({len(raw)}/32 bytes)")
                 return
 
-            xpos, ypos, xvel, yvel, qpos1_raw, qpos2_raw, qvel1_raw, qvel2_raw = struct.unpack("<8f", raw)
+            values = struct.unpack("<8f", raw)
+            max_abs_q = 360.0 if self.arduino_in_degrees else (2.0 * math.pi + 0.5)
+            xpos, ypos, xvel, yvel, qpos1_raw, qpos2_raw, qvel1_raw, qvel2_raw = values
+
+            # 프레임 밀림으로 깨진 float 필터링
+            if (
+                not all(math.isfinite(v) for v in values)
+                or any(abs(v) > 1000.0 for v in values)
+                or abs(qpos1_raw) > max_abs_q
+                or abs(qpos2_raw) > max_abs_q
+            ):
+                self._recover_serial_sync(
+                    f"Corrupted serial frame (q1={qpos1_raw:.2f}, q2={qpos2_raw:.2f})"
+                )
+                return
 
             if self.arduino_in_degrees:
                 qpos1 = math.radians(qpos1_raw)
@@ -156,13 +189,16 @@ class HardwareMotorDriverNode(Node):
             else:
                 qpos1, qpos2, qvel1, qvel2 = qpos1_raw, qpos2_raw, qvel1_raw, qvel2_raw
 
-            # 첫 피드백 수신 시 현재 하드웨어 자세로 목표값 동기화
-            if not self.has_command and not self.initialized_from_hw:
-                self.target_j1_rad = self._clamp_rad(qpos1)
-                self.target_j2_rad = self._clamp_rad(qpos2)
+            if not self.initialized_from_hw:
+                init_j1 = self._clamp_rad(qpos1)
+                init_j2 = self._clamp_rad(qpos2)
+                self.cmd_j1_rad = init_j1
+                self.cmd_j2_rad = init_j2
+                if not self.has_command:
+                    self.target_j1_rad = init_j1
+                    self.target_j2_rad = init_j2
                 self.initialized_from_hw = True
 
-            # PBVS 제어 노드용 /joint_states 발행
             js = JointState()
             js.header.stamp = self.get_clock().now().to_msg()
             js.name = [self.j1_name, self.j2_name]
@@ -170,7 +206,6 @@ class HardwareMotorDriverNode(Node):
             js.velocity = [float(qvel1), float(qvel2)]
             self.joint_state_pub.publish(js)
 
-            # 기존 모니터링용 robot_state 호환 발행
             if self.robot_state_pub is not None:
                 xy = XYpos()
                 xy.xpos = round(xpos, 5)
