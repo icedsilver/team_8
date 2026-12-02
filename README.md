@@ -208,3 +208,12 @@ ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
 source /opt/ros/humble/setup.bash
 source ~/ros2_ws/install/setup.bash
 ros2 node list
+
+
+pkill -f "sub_serial|serial_node|pbvs_driver" || true
+ls -l /dev/ttyACM*
+
+cd ~/ros2_ws
+colcon build --packages-select pbvs_control --symlink-install
+source install/setup.bash
+ros2 run pbvs_control pbvs_driver
