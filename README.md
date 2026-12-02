@@ -76,3 +76,28 @@ ros2 topic echo /aruco/detected --once
 [INFO] [1795770053.281623567] [smooth_pbvs_controller]: e_fwd=-0.127, e_lat=-0.057 | d1=0.0262, d2=-0.0262 -> next=(0.026, -0.026)
 [INFO] [1795770054.382067160] [smooth_pbvs_controller]: e_fwd=-0.142, e_lat=-0.048 | d1=0.0262, d2=-0.0262 -> next=(0.026, -0.026)
 
+[WARN] [1796194397.732079175] [smooth_pbvs_controller]: Waiting for /joint_states (joint1, joint2)...
+[WARN] [1796194398.765350344] [smooth_pbvs_controller]: Waiting for /joint_states (joint1, joint2)...
+[INFO] [1796194637.899263943] [smooth_pbvs_controller]: e_fwd=-0.138, e_lat=-0.055 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194638.432391361] [smooth_pbvs_controller]: e_fwd=-0.133, e_lat=-0.044 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194638.965722926] [smooth_pbvs_controller]: e_fwd=-0.116, e_lat=-0.043 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194639.498912536] [smooth_pbvs_controller]: e_fwd=-0.107, e_lat=-0.050 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194640.232297357] [smooth_pbvs_controller]: e_fwd=-0.175, e_lat=-0.032 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194640.765606309] [smooth_pbvs_controller]: e_fwd=-0.117, e_lat=-0.052 | d1=-0.0262, d2=0.0262 -> next=(-0.025, 1.597)
+[INFO] [1796194641.299109093] [smooth_pbvs_controller]: e_fwd=-0.072, e_lat=-0.061 | d1=-0.0262, d2=-0.0262 -> next=(-0.025, 1.544)
+[INFO] [1796194641.832205488] [smooth_pbvs_controller]: e_fwd=-0.026, e_lat=-0.056 | d1=-0.0262, d2=-0.0262 -> next=(-0.025, 1.544)
+[INFO] [1796194642.365557599] [smooth_pbvs_controller]: e_fwd=-0.037, e_lat=-0.046 | d1=-0.0262, d2=-0.0262 -> next=(-0.025, 1.545)
+[INFO] [1796194642.865599344] [smooth_pbvs_controller]: e_fwd=-0.053, e_lat=-0.041 | d1=-0.0262, d2=-0.0161 -> next=(-0.025, 1.555)
+[INFO] [1796194643.365681749] [smooth_pbvs_controller]: e_fwd=-0.057, e_lat=-0.039 | d1=-0.0262, d2=-0.0063 -> next=(-0.025, 1.564)
+[INFO] [1796194643.867172561] [smooth_pbvs_controller]: e_fwd=-0.062, e_lat=-0.041 | d1=-0.0262, d2=-0.0049 -> next=(-0.025, 1.566)
+[INFO] [1796194644.399188394] [smooth_pbvs_controller]: e_fwd=-0.069, e_lat=-0.035 | d1=-0.0262, d2=0.0225 -> next=(-0.025, 1.593)
+[INFO] [1796194644.932787777] [smooth_pbvs_controller]: e_fwd=-0.067, e_lat=-0.038 | d1=-0.0262, d2=0.0116 -> next=(-0.025, 1.582)
+[INFO] [1796194645.465629790] [smooth_pbvs_controller]: e_fwd=-0.068, e_lat=-0.039 | d1=-0.0262, d2=0.0100 -> next=(-0.025, 1.581)
+[INFO] [1796194645.965662282] [smooth_pbvs_controller]: e_fwd=-0.068, e_lat=-0.039 | d1=-0.0262, d2=0.0101 -> next=(-0.025, 1.581)
+[INFO] [1796194646.499622204] [smooth_pbvs_controller]: e_fwd=-0.067, e_lat=-0.039 | d1=-0.0262, d2=0.0085 -> next=(-0.025, 1.579)
+[INFO] [1796194647.032468148] [smooth_pbvs_controller]: e_fwd=-0.068, e_lat=-0.039 | d1=-0.0262, d2=0.0096 -> next=(-0.025, 1.580)
+[INFO] [1796194647.899307207] [smooth_pbvs_controller]: e_fwd=0.111, e_lat=0.039 | d1=0.0262, d2=0.0262 -> next=(-1.774, 2.893)
+[INFO] [1796194648.466488865] [smooth_pbvs_controller]: e_fwd=0.069, e_lat=-0.105 | d1=0.0262, d2=-0.0262 -> next=(-1.796, 3.078)
+[INFO] [1796194701.498847068] [smooth_pbvs_controller]: e_fwd=0.022, e_lat=-0.126 | d1=0.0262, d2=-0.0262 -> next=(-1.794, 3.119)
+
+
