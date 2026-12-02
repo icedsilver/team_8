@@ -65,7 +65,8 @@ class HardwareMotorDriverNode(Node):
 
     def _open_serial(self):
         try:
-            self.ser = serial.Serial(self.port, self.baudrate, timeout=0.5, write_timeout=0.5)
+    
+            self.ser = serial.Serial(self.port, self.baudrate, timeout=0.05, write_timeout=0.2)
             time.sleep(2.5)
             self.ser.reset_input_buffer()
             self.ser.reset_output_buffer()
