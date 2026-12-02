@@ -23,9 +23,10 @@ setup(
         ],
     },
     entry_points={
-        'console_scripts': [
-        	'pbvs_node = pbvs_control.pbvs_control_node:main',
-            'pbvs_driver = pbvs_control.pbvs_driver_node:main',
+    'console_scripts': [
+        'aruco_detector = twolink_control.aruco_detection_realsense:main',
+        'control_node = twolink_control.control_node:main',
+        'drive_node = twolink_control.drive_node:main',
         ],
     },
 )
