@@ -229,6 +229,25 @@ Summary: 1 package finished [1.24s]
 [INFO] [1796200650.126342668] [hardware_motor_driver]: Direct serial driver started on /dev/ttyACM0 @ 9600 (tx_hz=10.0, max_vel=18.0 deg/s)
 
 
+header:
+  stamp:
+    sec: 1796200967
+    nanosec: 866887782
+  frame_id: ''
+name:
+- joint1
+- joint2
+position:
+- -0.0024929046630859375
+- 1.5710153579711914
+velocity:
+- 0.0048847198486328125
+- -0.014652252197265625
+effort: []
+---
+
+
+
 source /opt/ros/humble/setup.bash
 source ~/ros2_ws/install/setup.bash
 ros2 topic echo /joint_states --once
