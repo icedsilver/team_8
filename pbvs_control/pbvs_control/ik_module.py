@@ -36,9 +36,14 @@ class Planar2DOFIK:
         return x, y, r
 
     def solve(
-        self, target_x: float, target_y: float, curr_theta1: float, curr_theta2: float
+        self,
+        target_x: float,
+        target_y: float,
+        curr_theta1: float,
+        curr_theta2: float,
+        sign_flip_penalty: float = 1.5,
     ) -> tuple[float, float]:
-        """Elbow-down / Elbow-up 중 현재 자세에서 덜 움직이는 목표 각도(rad) 반환"""
+        """Elbow-down / Elbow-up 중 현재 자세를 유지하며 덜 움직이는 목표 각도(rad) 반환"""
         x, y, r = self.clamp_to_workspace(target_x, target_y)
 
         cos_theta2 = float(
@@ -54,7 +59,13 @@ class Planar2DOFIK:
             theta1 = wrap_to_pi(alpha - beta)
             theta2 = wrap_to_pi(theta2)
 
-            cost = abs(wrap_to_pi(theta1 - curr_theta1)) + abs(wrap_to_pi(theta2 - curr_theta2))
+            same_sign = (theta2 * curr_theta2) >= 0.0
+            penalty = 0.0 if same_sign else sign_flip_penalty
+            cost = (
+                abs(wrap_to_pi(theta1 - curr_theta1))
+                + abs(wrap_to_pi(theta2 - curr_theta2))
+                + penalty
+            )
             candidates.append((cost, theta1, theta2))
 
         _, best_theta1, best_theta2 = min(candidates, key=lambda c: c[0])
