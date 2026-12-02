@@ -23,7 +23,7 @@ class HardwareMotorDriverNode(Node):
         self.declare_parameter("min_angle_rad", -2.8)
         self.declare_parameter("max_angle_rad", 2.8)
         self.declare_parameter("tx_hz", 10.0)
-        self.declare_parameter("max_vel_deg_s", 12.0)     # 구동 속도 12 deg/s
+        self.declare_parameter("max_vel_deg_s", 18.0)     # 구동 속도 12 deg/s
         self.declare_parameter("j1_sign", 1.0)
         self.declare_parameter("j2_sign", 1.0)
         self.declare_parameter("arduino_in_degrees", False)
