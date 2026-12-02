@@ -162,3 +162,7 @@ ros2 run pbvs_control pbvs_node --ros-args -p target_dist:=0.10 -p kp:=0.15 -p m
 
 source ~/ros2_ws/install/setup.bash
 ros2 topic echo /joint_states --once
+
+WARNING: topic [/joint_states] does not appear to be published yet
+Could not determine the type for the passed topic
+
