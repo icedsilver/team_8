@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import numpy as np
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32MultiArray
@@ -9,29 +10,30 @@ from ik_module import Planar2DOFIK, wrap_to_pi
 
 
 class ControlNode(Node):
-    """아루코 마커 [x, z] 피드백 기반 역기구학 제어 노드"""
+    """더 빠르고 부드러운 마커 추종을 위한 스무딩 + IK 제어 노드"""
 
     def __init__(self):
         super().__init__('control_node')
 
-        # 링크 길이 (m): 도면 link1 = 143 mm (0.143 m), 설정 link2 = 10.2 cm (0.102 m)
         l1 = float(self.declare_parameter('l1', 0.143).value)
         l2 = float(self.declare_parameter('l2', 0.102).value)
         self.ik = Planar2DOFIK(L1=l1, L2=l2, margin=0.002)
 
-        # 비주얼 서보잉 목표 거리 및 게인
-        self.desired_z = float(self.declare_parameter('desired_z', 0.25).value)
-        self.kp_x = float(self.declare_parameter('kp_x', 0.30).value)
-        self.kp_z = float(self.declare_parameter('kp_z', 0.30).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.04).value)
-        self.control_rate = float(self.declare_parameter('control_rate', 20.0).value)
+        # 유지 거리 20 cm (0.20 m)
+        self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
+
+        # 추종 속도 및 부드러움 파라미터
+        self.kp_dist = float(self.declare_parameter('kp_dist', 0.55).value)
+        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.55).value)
+        self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.40).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.06).value)
+        self.deadband_m = float(self.declare_parameter('deadband_m', 0.004).value)
+        self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
-        # 카메라 x(+오른쪽), z(+정면) 오차 -> 로봇 평면 (target_x, target_y) 부호 매핑
-        self.sign_z_to_tx = float(self.declare_parameter('sign_z_to_tx', 1.0).value)
-        self.sign_x_to_ty = float(self.declare_parameter('sign_x_to_ty', -1.0).value)
+        self.forward_sign = float(self.declare_parameter('forward_sign', 1.0).value)
+        self.left_sign = float(self.declare_parameter('left_sign', -1.0).value)
 
-        # 로봇 상태 (/robot_state -> XYpos)
         self.state_received = False
         self.q1_curr = 0.0
         self.q2_curr = 0.0
@@ -40,11 +42,11 @@ class ControlNode(Node):
         self.target_x = 0.15
         self.target_y = 0.0
 
-        # 아루코 인식 상태 (/aruco/marker_pose, /aruco/detected)
         self.marker_detected = False
         self.last_marker_time = None
-        self.cam_x = 0.0
-        self.cam_z = self.desired_z
+        self.has_filtered_pose = False
+        self.filt_x = 0.0
+        self.filt_z = self.desired_z
 
         self.state_sub = self.create_subscription(
             XYpos, 'robot_state', self.robot_state_callback, 10
@@ -76,6 +78,7 @@ class ControlNode(Node):
         self.marker_detected = bool(msg.data)
         if not self.marker_detected:
             self.last_marker_time = None
+            self.has_filtered_pose = False
 
     def marker_pose_callback(self, msg: Float32MultiArray):
         if len(msg.data) < 2:
@@ -84,8 +87,16 @@ class ControlNode(Node):
         z_val = float(msg.data[1])
         if not (math.isfinite(x_val) and math.isfinite(z_val)):
             return
-        self.cam_x = x_val
-        self.cam_z = z_val
+
+        if not self.has_filtered_pose:
+            self.filt_x = x_val
+            self.filt_z = z_val
+            self.has_filtered_pose = True
+        else:
+            a = max(0.05, min(1.0, self.filter_alpha))
+            self.filt_x = a * x_val + (1.0 - a) * self.filt_x
+            self.filt_z = a * z_val + (1.0 - a) * self.filt_z
+
         self.last_marker_time = self.get_clock().now()
 
     def _is_marker_valid(self) -> bool:
@@ -94,9 +105,11 @@ class ControlNode(Node):
         elapsed_sec = (self.get_clock().now() - self.last_marker_time).nanoseconds * 1e-9
         return elapsed_sec <= self.marker_timeout
 
-    def _step_toward(self, current: float, target: float) -> float:
+    def _smooth_step(self, current: float, target: float) -> float:
         diff = wrap_to_pi(target - current)
-        step = max(-self.max_step_rad, min(self.max_step_rad, diff))
+        # 목표 각도에 가까워질수록 스텝을 줄여 부드럽게 안착
+        adaptive_cap = min(self.max_step_rad, max(0.003, 0.5 * abs(diff)))
+        step = max(-adaptive_cap, min(adaptive_cap, diff))
         return wrap_to_pi(current + step)
 
     def control_loop(self):
@@ -106,12 +119,24 @@ class ControlNode(Node):
         dt = 1.0 / self.control_rate
 
         if self._is_marker_valid():
-            err_z = self.cam_z - self.desired_z
-            err_x = self.cam_x
+            err_dist = self.filt_z - self.desired_z
+            err_lat = self.filt_x
 
-            self.target_x += self.sign_z_to_tx * self.kp_z * err_z * dt
-            self.target_y += self.sign_x_to_ty * self.kp_x * err_x * dt
+            # 미세 오차 데드밴드로 제자리 떨림 억제
+            if abs(err_dist) < self.deadband_m:
+                err_dist = 0.0
+            if abs(err_lat) < self.deadband_m:
+                err_lat = 0.0
 
+            delta_radial = self.forward_sign * self.kp_dist * err_dist * dt
+            delta_tangential = self.left_sign * self.kp_lateral * err_lat * dt
+
+            _, _, phi = self.ik.forward_kinematics(self.q1_curr, self.q2_curr)
+            dx = delta_radial * float(np.cos(phi)) - delta_tangential * float(np.sin(phi))
+            dy = delta_radial * float(np.sin(phi)) + delta_tangential * float(np.cos(phi))
+
+            self.target_x += dx
+            self.target_y += dy
             self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(
                 self.target_x, self.target_y
             )
@@ -120,10 +145,9 @@ class ControlNode(Node):
             self.target_x, self.target_y, self.q1_curr, self.q2_curr
         )
 
-        self.q1_cmd = self._step_toward(self.q1_cmd, q1_ik)
-        self.q2_cmd = self._step_toward(self.q2_cmd, q2_ik)
+        self.q1_cmd = self._smooth_step(self.q1_cmd, q1_ik)
+        self.q2_cmd = self._smooth_step(self.q2_cmd, q2_ik)
 
-        # serial_interface.py의 listener_callback(CMD) 형식에 맞춰 발행
         msg = CMD()
         msg.xdes = float(self.target_x)
         msg.ydes = float(self.target_y)
