@@ -458,3 +458,16 @@ QoS profile:
 [INFO] [1796202390.059815136] [smooth_pbvs_controller]: e_fwd=0.086, e_lat=-0.027 | d1=0.0209, d2=-0.0209 -> next=(0.022, 1.550)
 
 
+#twolink_gazebo의 cmakelist 수정
+>install() 내부에 
+>twolink_gazebo/workspace_visualizer.py
+추가
+
+#package.xml 수정
+> <exec_depend>sensor_msgs</exec_depend>
+> <exec_depend>python3-numpy</exec_depend>
+> <exec_depend>python3-matplotlib</exec_depend>
+추가
+
+#setup.py 수정
+> 'workspace_visualizer = twolink_gazebo.workspace_visualizer:main',
