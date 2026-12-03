@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 import math
-import numpy as np
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32MultiArray
 from twolink_msgs.msg import CMD, XYpos
 
-from ik_module import Planar2DOFIK, wrap_to_pi
+from ik_module import Planar2DOFIK
 
 
 class ControlNode(Node):
-    """고정 파라미터 + 안쪽 특이점 시선 보정 및 유지거리 내 자세 유지 예외처리 노드"""
+    """조인트 1-2 동시 연동 시선 고정 + 안쪽 특이점 유지거리 내 자세 유지 예외처리 제어 노드"""
 
     def __init__(self):
         super().__init__('control_node')
@@ -32,10 +31,11 @@ class ControlNode(Node):
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
-        # 안쪽 특이점 시선 보정 및 예외처리 로그 주기 파라미터
+        # 동시 연동 제어 및 특이점 예외처리 파라미터
+        self.dls_lambda_dist = float(self.declare_parameter('dls_lambda_dist', 0.025).value)
+        self.gaze_feedback_scale = float(self.declare_parameter('gaze_feedback_scale', 1.6).value)
         self.inner_sin_thresh = float(self.declare_parameter('inner_sin_thresh', 0.35).value)
-        self.kp_gaze = float(self.declare_parameter('kp_gaze', 2.2).value)
-        self.unfold_gain = float(self.declare_parameter('unfold_gain', 1.2).value)
+        self.outer_sin_guard = float(self.declare_parameter('outer_sin_guard', 0.08).value)
         self.hold_log_period = float(self.declare_parameter('hold_log_period', 0.5).value)
 
         self.forward_sign = float(self.declare_parameter('forward_sign', 1.0).value)
@@ -70,6 +70,10 @@ class ControlNode(Node):
         self.cmd_pub = self.create_publisher(CMD, 'des_value', 10)
 
         self.timer = self.create_timer(1.0 / self.control_rate, self.control_loop)
+        self.get_logger().info(
+            f'ControlNode ready (Coupled J1-J2 Visual Servoing, '
+            f'desired_z={self.desired_z:.2f}m, kp=({self.kp_dist:.2f}, {self.kp_lateral:.2f}))'
+        )
 
     def robot_state_callback(self, msg: XYpos):
         values = (msg.xpos, msg.ypos, msg.qpos1, msg.qpos2)
@@ -81,7 +85,7 @@ class ControlNode(Node):
             self.q1_cmd = self.q1_curr
             self.q2_cmd = self.q2_curr
             x_fk, y_fk, _ = self.ik.forward_kinematics(self.q1_curr, self.q2_curr)
-            self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(x_fk, y_fk)
+            self.target_x, self.target_y = x_fk, y_fk
             self.state_received = True
 
     def marker_detected_callback(self, msg: Bool):
@@ -120,13 +124,15 @@ class ControlNode(Node):
         effective_kp = kp * (0.35 + 0.65 * scale)
         return effective_kp * err
 
-    def _smooth_step(self, current: float, target: float) -> float:
-        diff = wrap_to_pi(target - current)
-        if abs(diff) < 1e-4:
-            return current
-        adaptive_cap = min(self.max_step_rad, max(self.min_step_rad, 0.45 * abs(diff)))
-        step = max(-adaptive_cap, min(adaptive_cap, diff))
-        return current + step
+    def _scale_joint_step(self, dq1: float, dq2: float) -> tuple[float, float]:
+        """조인트 1-2 연동 비율을 유지한 채 max_step_rad 이내로 동시 스케일링"""
+        max_mag = max(abs(dq1), abs(dq2))
+        if max_mag < 1e-5:
+            return 0.0, 0.0
+        if max_mag > self.max_step_rad:
+            scale = self.max_step_rad / max_mag
+            return dq1 * scale, dq2 * scale
+        return dq1, dq2
 
     def _format_hold_status(self, fk_x: float, fk_y: float, phi: float) -> str:
         r_cm = math.hypot(fk_x, fk_y) * 100.0
@@ -169,11 +175,9 @@ class ControlNode(Node):
         prev_hold = self.in_singularity_hold
         if marker_valid and is_inner_singularity:
             if not self.in_singularity_hold:
-                # 유지거리 안쪽(deadband 미만)으로 들어오면 자세 유지 진입
                 if self.filt_z < (self.desired_z - self.deadband_m):
                     self.in_singularity_hold = True
             else:
-                # 유지거리 이상(>= desired_z)으로 나가면 추종 재개
                 if self.filt_z >= self.desired_z:
                     self.in_singularity_hold = False
         else:
@@ -191,7 +195,6 @@ class ControlNode(Node):
                     throttle_duration_sec=self.hold_log_period,
                 )
 
-            # 자세를 고정하고 복귀 시 Wind-up이 없도록 목표 좌표를 현재 FK와 동기화
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
@@ -205,13 +208,13 @@ class ControlNode(Node):
             status_str = self._format_hold_status(fk_x, fk_y, phi_cmd)
             self.get_logger().info(f'[SINGULARITY HOLD 해제] {reason} | {status_str}')
 
-        # 마커가 없으면 현재 자세 그대로 유지
+        # 마커가 없으면 현재 자세 유지
         if not marker_valid:
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
 
-        # --- 정상 추종 구간 ---
+        # --- 조인트 1-2 동시 연동 비주얼 서보잉 ---
         err_dist = self.filt_z - self.desired_z
         err_lat = self.filt_x
 
@@ -223,60 +226,40 @@ class ControlNode(Node):
         delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
         delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
 
-        dx = delta_radial * float(np.cos(phi_cmd)) - delta_tangential * float(np.sin(phi_cmd))
-        dy = delta_radial * float(np.sin(phi_cmd)) + delta_tangential * float(np.cos(phi_cmd))
-
-        cand_x = self.target_x + dx
-        cand_y = self.target_y + dy
-        if (
-            (self.target_x * cand_x + self.target_y * cand_y) <= 0.0
-            and math.hypot(cand_x, cand_y) < self.ik.r_min
-        ):
-            cand_x, cand_y = self.target_x, self.target_y
-
-        self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(cand_x, cand_y)
-
-        # 1) 일반 구간 IK 해 계산
-        q1_ik, q2_ik = self.ik.solve(
-            self.target_x, self.target_y, self.q1_cmd, self.q2_cmd
-        )
-        dq1_ik = wrap_to_pi(q1_ik - self.q1_cmd)
-        dq2_ik = wrap_to_pi(q2_ik - self.q2_cmd)
-
-        # 2) 안쪽 특이점(유지거리 이상에서 탈출·좌우 정렬 시) 시선 보정 및 탈출 바이어스
-        w = (1.0 - (abs(sin_q2) / self.inner_sin_thresh)) if is_inner_singularity else 0.0
-        if w > 0.0 and max(abs(dq1_ik), abs(dq2_ik)) > 0.5:
-            w = 1.0
-
-        if w > 0.0:
-            dphi_des = self.left_sign * self._soft_gain(err_lat, self.kp_gaze) * dt
-
-            # 좌우 오차 또는 유지거리 밖 복귀(err_dist > 0) 시 팔이 펴지는 방향으로 유도
-            escape_err = max(abs(err_lat), max(0.0, err_dist))
-            if escape_err > 0.0:
-                q2_wrapped = wrap_to_pi(self.q2_cmd)
-                unfold_dir = -1.0 if q2_wrapped >= 0.0 else 1.0
-                escape_scale = min(1.0, escape_err / 0.03)
-                dq2_unfold = unfold_dir * self.unfold_gain * w * escape_scale * dt
-            else:
-                dq2_unfold = 0.0
-
-            dq1_inner = dphi_des - dq2_unfold
-            dq2_inner = dq2_unfold
-
-            dq1_blend = (1.0 - w) * dq1_ik + w * dq1_inner
-            dq2_blend = (1.0 - w) * dq2_ik + w * dq2_inner
+        # 1) 거리 유지용 조인트 1 회전량 계산 (v_fwd = L1 * sin(q2) * dq1)
+        is_outer_near = (cos_q2 > 0.0) and (abs(sin_q2) < self.outer_sin_guard)
+        if is_outer_near and delta_radial > 0.0:
+            # 팔이 완전히 펴진 상태에서 더 멀어지는 거리 명령은 차단 (좌우 정렬은 유지)
+            dq1_raw = 0.0
         else:
-            dq1_blend = dq1_ik
-            dq2_blend = dq2_ik
+            if is_outer_near and delta_radial < 0.0:
+                # 완전 0도 교착 방지: 마커가 다가올 때 최소 사인값으로 부드럽게 굽힘 시작
+                sin_eff = math.copysign(
+                    self.outer_sin_guard, sin_q2 if abs(sin_q2) > 1e-4 else 1.0
+                )
+            else:
+                sin_eff = sin_q2
 
-        self.q1_cmd = self._smooth_step(self.q1_cmd, self.q1_cmd + dq1_blend)
-        self.q2_cmd = self._smooth_step(self.q2_cmd, self.q2_cmd + dq2_blend)
+            j_dist = self.ik.L1 * sin_eff
+            dq1_raw = (j_dist / (j_dist * j_dist + self.dls_lambda_dist ** 2)) * delta_radial
 
-        if w > 0.0:
-            new_x, new_y, _ = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
-            self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(new_x, new_y)
+        # 2) 조인트 2 동시 보상 (피드포워드 시선 고정 + 잔여 좌우 중앙정렬 피드백)
+        z_eff = max(0.08, self.filt_z)
+        lever = self.ik.L2 + z_eff
+        comp_ratio = 1.0 + (self.ik.L1 * cos_q2) / lever
 
+        dq2_ff = -comp_ratio * dq1_raw
+        dq2_fb = (self.gaze_feedback_scale * delta_tangential) / lever
+        dq2_raw = dq2_ff + dq2_fb
+
+        # 3) 두 관절 비율을 유지한 채 최대 스텝 제한 적용 및 연속 각도 누적
+        step1, step2 = self._scale_joint_step(dq1_raw, dq2_raw)
+        self.q1_cmd += step1
+        self.q2_cmd += step2
+
+        # CMD의 xdes, ydes를 실제 명령각 FK와 동기화
+        new_x, new_y, _ = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
+        self.target_x, self.target_y = new_x, new_y
         self._publish_cmd()
 
 
