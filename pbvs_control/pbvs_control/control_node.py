@@ -5,11 +5,11 @@ from rclpy.node import Node
 from std_msgs.msg import Bool, Float32MultiArray
 from twolink_msgs.msg import CMD, XYpos
 
-from ik_module import Planar2DOFIK
+from ik_module import Planar2DOFIK, wrap_to_pi
 
 
 class ControlNode(Node):
-    """조인트 1-2 동시 연동 시선 고정 + 속도 스무딩 + 안쪽 특이점 자세 유지 예외처리 제어 노드"""
+    """관성 지연 동기화 동시 연동 + 가속도 제한 + 안쪽 특이점 자세 유지 예외처리 제어 노드"""
 
     def __init__(self):
         super().__init__('control_node')
@@ -21,23 +21,27 @@ class ControlNode(Node):
         # 카메라와 마커 유지 거리: 20 cm (0.20 m)
         self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
 
-        # 고정 튜닝 파라미터
+        # 사용자 고정 튜닝 파라미터
         self.kp_dist = float(self.declare_parameter('kp_dist', 0.80).value)
         self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.14).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.15).value)
         self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
         self.deadband_m = float(self.declare_parameter('deadband_m', 0.003).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
-        # 버벅거림 완화용 z축 별도 필터 및 조인트 출력 속도 스무딩 파라미터
+        # 조인트 2 끊김 완화 파라미터 (관성 지연 동기화 + 가속도 제한 + 선행 제한)
         self.filter_alpha_z = float(self.declare_parameter('filter_alpha_z', 0.16).value)
-        self.vel_alpha = float(self.declare_parameter('vel_alpha', 0.35).value)
+        self.vel_alpha = float(self.declare_parameter('vel_alpha', 0.30).value)
+        self.j1_lag_alpha = float(self.declare_parameter('j1_lag_alpha', 0.22).value)
+        self.ff_gain = float(self.declare_parameter('ff_gain', 0.78).value)
+        self.max_accel_rad = float(self.declare_parameter('max_accel_rad', 0.012).value)
+        self.max_cmd_lead_rad = float(self.declare_parameter('max_cmd_lead_rad', 0.18).value)
 
         # 동시 연동 제어 및 특이점 예외처리 파라미터
         self.dls_lambda_dist = float(self.declare_parameter('dls_lambda_dist', 0.025).value)
-        self.gaze_feedback_scale = float(self.declare_parameter('gaze_feedback_scale', 1.6).value)
+        self.gaze_feedback_scale = float(self.declare_parameter('gaze_feedback_scale', 1.0).value)
         self.inner_sin_thresh = float(self.declare_parameter('inner_sin_thresh', 0.35).value)
         self.outer_sin_guard = float(self.declare_parameter('outer_sin_guard', 0.08).value)
         self.hold_log_period = float(self.declare_parameter('hold_log_period', 0.5).value)
@@ -52,6 +56,7 @@ class ControlNode(Node):
         self.q2_cmd = None
         self.prev_step1 = 0.0
         self.prev_step2 = 0.0
+        self.step1_lagged = 0.0
         self.target_x = 0.15
         self.target_y = 0.0
 
@@ -61,7 +66,6 @@ class ControlNode(Node):
         self.filt_x = 0.0
         self.filt_z = self.desired_z
 
-        # 안쪽 특이점 + 유지거리 내 자세 유지 예외처리 상태 플래그
         self.in_singularity_hold = False
 
         self.state_sub = self.create_subscription(
@@ -77,9 +81,8 @@ class ControlNode(Node):
 
         self.timer = self.create_timer(1.0 / self.control_rate, self.control_loop)
         self.get_logger().info(
-            f'ControlNode ready (Coupled J1-J2 + Velocity Smoothing, '
-            f'desired_z={self.desired_z:.2f}m, kp=({self.kp_dist:.2f}, {self.kp_lateral:.2f}), '
-            f'vel_alpha={self.vel_alpha:.2f})'
+            f'ControlNode ready (Lag-Synced J1-J2, ff_gain={self.ff_gain:.2f}, '
+            f'j1_lag={self.j1_lag_alpha:.2f}, max_accel={self.max_accel_rad:.3f})'
         )
 
     def robot_state_callback(self, msg: XYpos):
@@ -128,7 +131,6 @@ class ControlNode(Node):
         return elapsed_sec <= self.marker_timeout
 
     def _soft_deadband(self, err: float) -> float:
-        """데드밴드 경계에서 0 ↔ 값 점프 없이 연속적으로 출발"""
         if abs(err) <= self.deadband_m:
             return 0.0
         return err - math.copysign(self.deadband_m, err)
@@ -138,15 +140,30 @@ class ControlNode(Node):
         effective_kp = kp * (0.35 + 0.65 * scale)
         return effective_kp * err
 
-    def _scale_joint_step(self, dq1: float, dq2: float) -> tuple[float, float]:
-        """조인트 1-2 연동 비율을 유지한 채 max_step_rad 이내로 동시 스케일링"""
-        max_mag = max(abs(dq1), abs(dq2))
-        if max_mag < 1e-5:
-            return 0.0, 0.0
-        if max_mag > self.max_step_rad:
-            scale = self.max_step_rad / max_mag
-            return dq1 * scale, dq2 * scale
-        return dq1, dq2
+    def _smooth_and_limit(self, raw_step: float, prev_step: float) -> float:
+        """최대 속도 + 저역통과 스무딩 + 가속도(변화율) 제한"""
+        clamped = max(-self.max_step_rad, min(self.max_step_rad, raw_step))
+        va = max(0.10, min(1.0, self.vel_alpha))
+        filtered = va * clamped + (1.0 - va) * prev_step
+
+        delta = filtered - prev_step
+        if abs(delta) > self.max_accel_rad:
+            filtered = prev_step + math.copysign(self.max_accel_rad, delta)
+
+        if raw_step == 0.0 and abs(filtered) < 1e-5:
+            return 0.0
+        return filtered
+
+    def _apply_lead_guard(self, step: float, cmd: float, curr: float) -> float:
+        """명령각이 실제 모터각보다 과도하게 앞서 나가는 현상(Wind-up) 억제"""
+        lead = wrap_to_pi(cmd - curr)
+        if lead * step <= 0.0:
+            return step
+        half_limit = 0.5 * self.max_cmd_lead_rad
+        if abs(lead) <= half_limit:
+            return step
+        scale = max(0.0, 1.0 - (abs(lead) - half_limit) / max(1e-4, half_limit))
+        return step * scale
 
     def _format_hold_status(self, fk_x: float, fk_y: float, phi: float) -> str:
         r_cm = math.hypot(fk_x, fk_y) * 100.0
@@ -173,6 +190,11 @@ class ControlNode(Node):
         msg.q2des = float(self.q2_cmd)
         self.cmd_pub.publish(msg)
 
+    def _reset_motion_state(self):
+        self.prev_step1 = 0.0
+        self.prev_step2 = 0.0
+        self.step1_lagged = 0.0
+
     def control_loop(self):
         if not self.state_received or self.q1_cmd is None or self.q2_cmd is None:
             return
@@ -185,7 +207,7 @@ class ControlNode(Node):
         is_inner_singularity = (cos_q2 < 0.0) and (abs(sin_q2) < self.inner_sin_thresh)
         fk_x, fk_y, phi_cmd = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
 
-        # --- 예외처리 상태 판별: 안쪽 특이점 + 유지거리 내 진입 시 자세 유지 ---
+        # --- 안쪽 특이점 + 유지거리 내 진입 시 자세 유지 예외처리 ---
         prev_hold = self.in_singularity_hold
         if marker_valid and is_inner_singularity:
             if not self.in_singularity_hold:
@@ -209,8 +231,7 @@ class ControlNode(Node):
                     throttle_duration_sec=self.hold_log_period,
                 )
 
-            self.prev_step1 = 0.0
-            self.prev_step2 = 0.0
+            self._reset_motion_state()
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
@@ -224,22 +245,20 @@ class ControlNode(Node):
             status_str = self._format_hold_status(fk_x, fk_y, phi_cmd)
             self.get_logger().info(f'[SINGULARITY HOLD 해제] {reason} | {status_str}')
 
-        # 마커가 없으면 속도 초기화 후 현재 자세 유지
         if not marker_valid:
-            self.prev_step1 = 0.0
-            self.prev_step2 = 0.0
+            self._reset_motion_state()
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
 
-        # --- 조인트 1-2 동시 연동 비주얼 서보잉 ---
+        # --- 관성 지연 동기화 동시 연동 비주얼 서보잉 ---
         err_dist = self._soft_deadband(self.filt_z - self.desired_z)
         err_lat = self._soft_deadband(self.filt_x)
 
         delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
         delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
 
-        # 1) 거리 유지용 조인트 1 회전량 계산 (v_fwd = L1 * sin(q2) * dq1)
+        # 1) 조인트 1 거리 유지 스텝 계산 + 선행 제한 + 스무딩/가속도 제한
         is_outer_near = (cos_q2 > 0.0) and (abs(sin_q2) < self.outer_sin_guard)
         if is_outer_near and delta_radial > 0.0:
             dq1_raw = 0.0
@@ -254,31 +273,28 @@ class ControlNode(Node):
             j_dist = self.ik.L1 * sin_eff
             dq1_raw = (j_dist / (j_dist * j_dist + self.dls_lambda_dist ** 2)) * delta_radial
 
-        # 2) 조인트 2 동시 보상 (피드포워드 시선 고정 + 잔여 좌우 중앙정렬 피드백)
+        dq1_guarded = self._apply_lead_guard(dq1_raw, self.q1_cmd, self.q1_curr)
+        step1 = self._smooth_and_limit(dq1_guarded, self.prev_step1)
+
+        # 2) 조인트 1 물리 관성 지연을 모사한 값으로 조인트 2 피드포워드 산출
+        la = max(0.05, min(1.0, self.j1_lag_alpha))
+        self.step1_lagged = la * step1 + (1.0 - la) * self.step1_lagged
+
         z_eff = max(0.08, self.filt_z)
         lever = self.ik.L2 + z_eff
         comp_ratio = 1.0 + (self.ik.L1 * cos_q2) / lever
 
-        dq2_ff = -comp_ratio * dq1_raw
+        dq2_ff = -self.ff_gain * comp_ratio * self.step1_lagged
         dq2_fb = (self.gaze_feedback_scale * delta_tangential) / lever
         dq2_raw = dq2_ff + dq2_fb
 
-        # 3) 비율 유지 스텝 제한 + 두 관절 동일 계수 속도 스무딩 (동시성 비율 유지)
-        raw_step1, raw_step2 = self._scale_joint_step(dq1_raw, dq2_raw)
-        va = max(0.10, min(1.0, self.vel_alpha))
-        step1 = va * raw_step1 + (1.0 - va) * self.prev_step1
-        step2 = va * raw_step2 + (1.0 - va) * self.prev_step2
+        step2 = self._smooth_and_limit(dq2_raw, self.prev_step2)
 
-        if raw_step1 == 0.0 and abs(step1) < 1e-5:
-            step1 = 0.0
-        if raw_step2 == 0.0 and abs(step2) < 1e-5:
-            step2 = 0.0
-
-        self.prev_step1, self.prev_step2 = step1, step2
+        self.prev_step1 = step1
+        self.prev_step2 = step2
         self.q1_cmd += step1
         self.q2_cmd += step2
 
-        # CMD의 xdes, ydes를 실제 명령각 FK와 동기화
         new_x, new_y, _ = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
         self.target_x, self.target_y = new_x, new_y
         self._publish_cmd()
