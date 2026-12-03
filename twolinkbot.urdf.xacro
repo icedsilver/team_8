@@ -37,7 +37,7 @@
   <joint name="joint1" type="continuous">
     <parent link="base_link"/>
     <child link="link1"/>
-    <origin xyz="0 0 0.128"/>
+    <oritin xyz="0 0 0.128"/>
     <axis xyz="0 0 1"/>
   </joint>
 
@@ -47,8 +47,8 @@
       <geometry>
         <mesh filename="file://$(find twolink_gazebo)/meshes/link1.STL" />
       </geometry>
-      <material name="green">
-        <color rgba="0 1.0 0 1.0"/>
+      <material name="blue">
+        <color rgba="0 0 1.0 1.0"/>
       </material>
     </visual>
     <collision>
@@ -80,10 +80,28 @@
         <color rgba="0.5 0.5 0.5 1.0"/>
       </material>
     </visual>
+
+    <visual>
+      <origin xyz="0.107 0 0.210" rpy="1.5708 0 1.5708"/>
+      <geometry>
+        <mesh filename="file://$(find twolink_gazebo)/meshes/d435i.STL"/>
+      </geometry>
+      <material name="silver">
+        <color rgba="0.85 0.85 0.85 1.0"/>
+      </material>
+    </visual>
+
     <collision>
       <origin xyz="0.143 0 0.180"/>
       <geometry>
         <mesh filename="file://$(find twolink_gazebo)/meshes/link2.STL" />
+      </geometry>
+    </collision>
+
+    <collision>
+      <origin xyz="0.107 0 0.210" rpy="1.5708 0 1.5708"/>
+      <geometry>
+        <mesh filename="file://$(find twolink_gazebo)/meshes/d435i.STL" />
       </geometry>
     </collision>
 
