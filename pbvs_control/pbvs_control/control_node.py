@@ -24,11 +24,11 @@ class ControlNode(Node):
 
         # 빠른 추종 + 부드러운 감속/필터 파라미터
         self.kp_dist = float(self.declare_parameter('kp_dist', 0.70).value)
-        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.70).value)
+        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
         self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.08).value)
         self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
-        self.deadband_m = float(self.declare_parameter('deadband_m', 0.006).value)
+        self.deadband_m = float(self.declare_parameter('deadband_m', 0.004).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
@@ -109,7 +109,7 @@ class ControlNode(Node):
     def _soft_gain(self, err: float, kp: float) -> float:
         # 오차가 작을수록 완만하게 감속해 목표 근처 튐 방지
         scale = min(1.0, abs(err) / 0.08)
-        effective_kp = kp * (0.35 + 0.65 * scale)
+        effective_kp = kp * (0.45 + 0.65 * scale)
         return effective_kp * err
 
     def _smooth_step(self, current: float, target: float) -> float:
