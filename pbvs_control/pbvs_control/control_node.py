@@ -9,7 +9,7 @@ from ik_module import Planar2DOFIK
 
 
 class ControlNode(Node):
-    """조인트 1-2 동시 연동 시선 고정 + 안쪽 특이점 유지거리 내 자세 유지 예외처리 제어 노드"""
+    """조인트 1-2 동시 연동 시선 고정 + 속도 스무딩 + 안쪽 특이점 자세 유지 예외처리 제어 노드"""
 
     def __init__(self):
         super().__init__('control_node')
@@ -21,15 +21,19 @@ class ControlNode(Node):
         # 카메라와 마커 유지 거리: 20 cm (0.20 m)
         self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
 
-        # 사용자 고정 튜닝 파라미터
+        # 고정 튜닝 파라미터
         self.kp_dist = float(self.declare_parameter('kp_dist', 0.80).value)
         self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.14).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.10).value)
         self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
         self.deadband_m = float(self.declare_parameter('deadband_m', 0.003).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
+
+        # 버벅거림 완화용 z축 별도 필터 및 조인트 출력 속도 스무딩 파라미터
+        self.filter_alpha_z = float(self.declare_parameter('filter_alpha_z', 0.16).value)
+        self.vel_alpha = float(self.declare_parameter('vel_alpha', 0.35).value)
 
         # 동시 연동 제어 및 특이점 예외처리 파라미터
         self.dls_lambda_dist = float(self.declare_parameter('dls_lambda_dist', 0.025).value)
@@ -46,6 +50,8 @@ class ControlNode(Node):
         self.q2_curr = 0.0
         self.q1_cmd = None
         self.q2_cmd = None
+        self.prev_step1 = 0.0
+        self.prev_step2 = 0.0
         self.target_x = 0.15
         self.target_y = 0.0
 
@@ -71,8 +77,9 @@ class ControlNode(Node):
 
         self.timer = self.create_timer(1.0 / self.control_rate, self.control_loop)
         self.get_logger().info(
-            f'ControlNode ready (Coupled J1-J2 Visual Servoing, '
-            f'desired_z={self.desired_z:.2f}m, kp=({self.kp_dist:.2f}, {self.kp_lateral:.2f}))'
+            f'ControlNode ready (Coupled J1-J2 + Velocity Smoothing, '
+            f'desired_z={self.desired_z:.2f}m, kp=({self.kp_dist:.2f}, {self.kp_lateral:.2f}), '
+            f'vel_alpha={self.vel_alpha:.2f})'
         )
 
     def robot_state_callback(self, msg: XYpos):
@@ -107,9 +114,10 @@ class ControlNode(Node):
             self.filt_z = z_val
             self.has_filtered_pose = True
         else:
-            a = max(0.05, min(1.0, self.filter_alpha))
-            self.filt_x = a * x_val + (1.0 - a) * self.filt_x
-            self.filt_z = a * z_val + (1.0 - a) * self.filt_z
+            ax = max(0.05, min(1.0, self.filter_alpha))
+            az = max(0.05, min(1.0, self.filter_alpha_z))
+            self.filt_x = ax * x_val + (1.0 - ax) * self.filt_x
+            self.filt_z = az * z_val + (1.0 - az) * self.filt_z
 
         self.last_marker_time = self.get_clock().now()
 
@@ -118,6 +126,12 @@ class ControlNode(Node):
             return False
         elapsed_sec = (self.get_clock().now() - self.last_marker_time).nanoseconds * 1e-9
         return elapsed_sec <= self.marker_timeout
+
+    def _soft_deadband(self, err: float) -> float:
+        """데드밴드 경계에서 0 ↔ 값 점프 없이 연속적으로 출발"""
+        if abs(err) <= self.deadband_m:
+            return 0.0
+        return err - math.copysign(self.deadband_m, err)
 
     def _soft_gain(self, err: float, kp: float) -> float:
         scale = min(1.0, abs(err) / 0.08)
@@ -195,6 +209,8 @@ class ControlNode(Node):
                     throttle_duration_sec=self.hold_log_period,
                 )
 
+            self.prev_step1 = 0.0
+            self.prev_step2 = 0.0
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
@@ -208,20 +224,17 @@ class ControlNode(Node):
             status_str = self._format_hold_status(fk_x, fk_y, phi_cmd)
             self.get_logger().info(f'[SINGULARITY HOLD 해제] {reason} | {status_str}')
 
-        # 마커가 없으면 현재 자세 유지
+        # 마커가 없으면 속도 초기화 후 현재 자세 유지
         if not marker_valid:
+            self.prev_step1 = 0.0
+            self.prev_step2 = 0.0
             self.target_x, self.target_y = fk_x, fk_y
             self._publish_cmd()
             return
 
         # --- 조인트 1-2 동시 연동 비주얼 서보잉 ---
-        err_dist = self.filt_z - self.desired_z
-        err_lat = self.filt_x
-
-        if abs(err_dist) < self.deadband_m:
-            err_dist = 0.0
-        if abs(err_lat) < self.deadband_m:
-            err_lat = 0.0
+        err_dist = self._soft_deadband(self.filt_z - self.desired_z)
+        err_lat = self._soft_deadband(self.filt_x)
 
         delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
         delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
@@ -229,11 +242,9 @@ class ControlNode(Node):
         # 1) 거리 유지용 조인트 1 회전량 계산 (v_fwd = L1 * sin(q2) * dq1)
         is_outer_near = (cos_q2 > 0.0) and (abs(sin_q2) < self.outer_sin_guard)
         if is_outer_near and delta_radial > 0.0:
-            # 팔이 완전히 펴진 상태에서 더 멀어지는 거리 명령은 차단 (좌우 정렬은 유지)
             dq1_raw = 0.0
         else:
             if is_outer_near and delta_radial < 0.0:
-                # 완전 0도 교착 방지: 마커가 다가올 때 최소 사인값으로 부드럽게 굽힘 시작
                 sin_eff = math.copysign(
                     self.outer_sin_guard, sin_q2 if abs(sin_q2) > 1e-4 else 1.0
                 )
@@ -252,8 +263,18 @@ class ControlNode(Node):
         dq2_fb = (self.gaze_feedback_scale * delta_tangential) / lever
         dq2_raw = dq2_ff + dq2_fb
 
-        # 3) 두 관절 비율을 유지한 채 최대 스텝 제한 적용 및 연속 각도 누적
-        step1, step2 = self._scale_joint_step(dq1_raw, dq2_raw)
+        # 3) 비율 유지 스텝 제한 + 두 관절 동일 계수 속도 스무딩 (동시성 비율 유지)
+        raw_step1, raw_step2 = self._scale_joint_step(dq1_raw, dq2_raw)
+        va = max(0.10, min(1.0, self.vel_alpha))
+        step1 = va * raw_step1 + (1.0 - va) * self.prev_step1
+        step2 = va * raw_step2 + (1.0 - va) * self.prev_step2
+
+        if raw_step1 == 0.0 and abs(step1) < 1e-5:
+            step1 = 0.0
+        if raw_step2 == 0.0 and abs(step2) < 1e-5:
+            step2 = 0.0
+
+        self.prev_step1, self.prev_step2 = step1, step2
         self.q1_cmd += step1
         self.q2_cmd += step2
 
