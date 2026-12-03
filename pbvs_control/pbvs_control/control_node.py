@@ -24,7 +24,7 @@ class ControlNode(Node):
 
         # 빠른 추종 + 부드러운 감속/필터 파라미터
         self.kp_dist = float(self.declare_parameter('kp_dist', 0.70).value)
-        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
+        self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.90).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
         self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.08).value)
         self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
