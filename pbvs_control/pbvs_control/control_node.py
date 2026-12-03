@@ -25,7 +25,7 @@ class ControlNode(Node):
         self.kp_dist = float(self.declare_parameter('kp_dist', 0.80).value)
         self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
-        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.10).value)
+        self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.14).value)
         self.min_step_rad = float(self.declare_parameter('min_step_rad', 0.002).value)
         self.deadband_m = float(self.declare_parameter('deadband_m', 0.003).value)
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
