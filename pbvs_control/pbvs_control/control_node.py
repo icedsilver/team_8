@@ -10,7 +10,7 @@ from ik_module import Planar2DOFIK, wrap_to_pi
 
 
 class ControlNode(Node):
-    """빠르고 부드러운 마커 추종 + 안쪽 특이점 시선 우선 보정/탈출 바이어스 제어 노드"""
+    """고정 파라미터 + 안쪽 특이점 시선 보정 및 유지거리 내 자세 유지 예외처리 노드"""
 
     def __init__(self):
         super().__init__('control_node')
@@ -22,8 +22,8 @@ class ControlNode(Node):
         # 카메라와 마커 유지 거리: 20 cm (0.20 m)
         self.desired_z = float(self.declare_parameter('desired_z', 0.20).value)
 
-        # 빠른 추종 + 부드러운 감속/필터 파라미터 (기존 버전과 동일)
-        self.kp_dist = float(self.declare_parameter('kp_dist', 0.8).value)
+        # 사용자 고정 튜닝 파라미터
+        self.kp_dist = float(self.declare_parameter('kp_dist', 0.80).value)
         self.kp_lateral = float(self.declare_parameter('kp_lateral', 0.80).value)
         self.filter_alpha = float(self.declare_parameter('filter_alpha', 0.25).value)
         self.max_step_rad = float(self.declare_parameter('max_step_rad', 0.10).value)
@@ -32,11 +32,11 @@ class ControlNode(Node):
         self.control_rate = float(self.declare_parameter('control_rate', 30.0).value)
         self.marker_timeout = float(self.declare_parameter('marker_timeout', 0.4).value)
 
-        # 안쪽 특이점(팔이 접힌 구간) 시선 우선 보정 및 탈출 바이어스 파라미터
-        # |sin(q2)| < 0.35 (q2가 약 160도 이상 접혔을 때)부터 부드럽게 개입
+        # 안쪽 특이점 시선 보정 및 예외처리 로그 주기 파라미터
         self.inner_sin_thresh = float(self.declare_parameter('inner_sin_thresh', 0.35).value)
         self.kp_gaze = float(self.declare_parameter('kp_gaze', 2.2).value)
         self.unfold_gain = float(self.declare_parameter('unfold_gain', 1.2).value)
+        self.hold_log_period = float(self.declare_parameter('hold_log_period', 0.5).value)
 
         self.forward_sign = float(self.declare_parameter('forward_sign', 1.0).value)
         self.left_sign = float(self.declare_parameter('left_sign', -1.0).value)
@@ -54,6 +54,9 @@ class ControlNode(Node):
         self.has_filtered_pose = False
         self.filt_x = 0.0
         self.filt_z = self.desired_z
+
+        # 안쪽 특이점 + 유지거리 내 자세 유지 예외처리 상태 플래그
+        self.in_singularity_hold = False
 
         self.state_sub = self.create_subscription(
             XYpos, 'robot_state', self.robot_state_callback, 10
@@ -123,74 +126,141 @@ class ControlNode(Node):
             return current
         adaptive_cap = min(self.max_step_rad, max(self.min_step_rad, 0.45 * abs(diff)))
         step = max(-adaptive_cap, min(adaptive_cap, diff))
-        # 연속 각도 유지 (±pi 경계에서 360도 점프 방지)
         return current + step
+
+    def _format_hold_status(self, fk_x: float, fk_y: float, phi: float) -> str:
+        r_cm = math.hypot(fk_x, fk_y) * 100.0
+        z_cm = self.filt_z * 100.0
+        des_z_cm = self.desired_z * 100.0
+        x_cm = self.filt_x * 100.0
+        q1_deg = math.degrees(self.q1_cmd)
+        q2_deg = math.degrees(self.q2_cmd)
+        phi_deg = math.degrees(phi)
+        sin_q2_abs = abs(math.sin(self.q2_cmd))
+        return (
+            f'거리 z={z_cm:.1f}cm (유지기준 {des_z_cm:.1f}cm), 좌우 x={x_cm:+.1f}cm | '
+            f'q1={q1_deg:.1f}deg({self.q1_cmd:.3f}rad), '
+            f'q2={q2_deg:.1f}deg({self.q2_cmd:.3f}rad), '
+            f'시선 phi={phi_deg:.1f}deg | '
+            f'반경 r={r_cm:.1f}cm, |sin(q2)|={sin_q2_abs:.3f}'
+        )
+
+    def _publish_cmd(self):
+        msg = CMD()
+        msg.xdes = float(self.target_x)
+        msg.ydes = float(self.target_y)
+        msg.q1des = float(self.q1_cmd)
+        msg.q2des = float(self.q2_cmd)
+        self.cmd_pub.publish(msg)
 
     def control_loop(self):
         if not self.state_received or self.q1_cmd is None or self.q2_cmd is None:
             return
 
         dt = 1.0 / self.control_rate
-        err_dist = 0.0
-        err_lat = 0.0
+        marker_valid = self._is_marker_valid()
 
-        if self._is_marker_valid():
-            err_dist = self.filt_z - self.desired_z
-            err_lat = self.filt_x
+        sin_q2 = math.sin(self.q2_cmd)
+        cos_q2 = math.cos(self.q2_cmd)
+        is_inner_singularity = (cos_q2 < 0.0) and (abs(sin_q2) < self.inner_sin_thresh)
+        fk_x, fk_y, phi_cmd = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
 
-            if abs(err_dist) < self.deadband_m:
-                err_dist = 0.0
-            if abs(err_lat) < self.deadband_m:
-                err_lat = 0.0
+        # --- 예외처리 상태 판별: 안쪽 특이점 + 유지거리 내 진입 시 자세 유지 ---
+        prev_hold = self.in_singularity_hold
+        if marker_valid and is_inner_singularity:
+            if not self.in_singularity_hold:
+                # 유지거리 안쪽(deadband 미만)으로 들어오면 자세 유지 진입
+                if self.filt_z < (self.desired_z - self.deadband_m):
+                    self.in_singularity_hold = True
+            else:
+                # 유지거리 이상(>= desired_z)으로 나가면 추종 재개
+                if self.filt_z >= self.desired_z:
+                    self.in_singularity_hold = False
+        else:
+            self.in_singularity_hold = False
 
-            delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
-            delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
+        if self.in_singularity_hold:
+            status_str = self._format_hold_status(fk_x, fk_y, phi_cmd)
+            if not prev_hold:
+                self.get_logger().warning(
+                    f'[SINGULARITY HOLD 진입] 유지거리 내 특이점 예외처리로 자세 유지 시작 | {status_str}'
+                )
+            else:
+                self.get_logger().warning(
+                    f'[SINGULARITY HOLD 유지] {status_str}',
+                    throttle_duration_sec=self.hold_log_period,
+                )
 
-            _, _, phi = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
-            dx = delta_radial * float(np.cos(phi)) - delta_tangential * float(np.sin(phi))
-            dy = delta_radial * float(np.sin(phi)) + delta_tangential * float(np.cos(phi))
+            # 자세를 고정하고 복귀 시 Wind-up이 없도록 목표 좌표를 현재 FK와 동기화
+            self.target_x, self.target_y = fk_x, fk_y
+            self._publish_cmd()
+            return
 
-            cand_x = self.target_x + dx
-            cand_y = self.target_y + dy
-            # 목표점이 원점을 통과해 반대편으로 180도 뒤집히는 것만 차단
-            if (self.target_x * cand_x + self.target_y * cand_y) <= 0.0 and math.hypot(cand_x, cand_y) < self.ik.r_min:
-                cand_x, cand_y = self.target_x, self.target_y
+        if prev_hold and not self.in_singularity_hold:
+            reason = (
+                '유지거리 이상 복귀 → 추종 재개'
+                if marker_valid
+                else '마커 미검출 → 대기 전환'
+            )
+            status_str = self._format_hold_status(fk_x, fk_y, phi_cmd)
+            self.get_logger().info(f'[SINGULARITY HOLD 해제] {reason} | {status_str}')
 
-            self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(cand_x, cand_y)
+        # 마커가 없으면 현재 자세 그대로 유지
+        if not marker_valid:
+            self.target_x, self.target_y = fk_x, fk_y
+            self._publish_cmd()
+            return
 
-        # 1) 일반 구간 IK 해 계산 (직전 명령각 기준으로 Elbow 연속성 유지)
+        # --- 정상 추종 구간 ---
+        err_dist = self.filt_z - self.desired_z
+        err_lat = self.filt_x
+
+        if abs(err_dist) < self.deadband_m:
+            err_dist = 0.0
+        if abs(err_lat) < self.deadband_m:
+            err_lat = 0.0
+
+        delta_radial = self.forward_sign * self._soft_gain(err_dist, self.kp_dist) * dt
+        delta_tangential = self.left_sign * self._soft_gain(err_lat, self.kp_lateral) * dt
+
+        dx = delta_radial * float(np.cos(phi_cmd)) - delta_tangential * float(np.sin(phi_cmd))
+        dy = delta_radial * float(np.sin(phi_cmd)) + delta_tangential * float(np.cos(phi_cmd))
+
+        cand_x = self.target_x + dx
+        cand_y = self.target_y + dy
+        if (
+            (self.target_x * cand_x + self.target_y * cand_y) <= 0.0
+            and math.hypot(cand_x, cand_y) < self.ik.r_min
+        ):
+            cand_x, cand_y = self.target_x, self.target_y
+
+        self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(cand_x, cand_y)
+
+        # 1) 일반 구간 IK 해 계산
         q1_ik, q2_ik = self.ik.solve(
             self.target_x, self.target_y, self.q1_cmd, self.q2_cmd
         )
         dq1_ik = wrap_to_pi(q1_ik - self.q1_cmd)
         dq2_ik = wrap_to_pi(q2_ik - self.q2_cmd)
 
-        # 2) 안쪽 특이점(팔이 안으로 접힌 구간: cos(q2) < 0) 판별 및 가중치 w 계산
-        sin_q2 = math.sin(self.q2_cmd)
-        cos_q2 = math.cos(self.q2_cmd)
-        if cos_q2 < 0.0 and abs(sin_q2) < self.inner_sin_thresh:
-            w = 1.0 - (abs(sin_q2) / self.inner_sin_thresh)
-        else:
-            w = 0.0
-
-        # 경계에서 IK 해가 갑자기 뒤집히려 하면 시선/탈출 보정 비중을 즉시 1.0으로 전환
+        # 2) 안쪽 특이점(유지거리 이상에서 탈출·좌우 정렬 시) 시선 보정 및 탈출 바이어스
+        w = (1.0 - (abs(sin_q2) / self.inner_sin_thresh)) if is_inner_singularity else 0.0
         if w > 0.0 and max(abs(dq1_ik), abs(dq2_ik)) > 0.5:
             w = 1.0
 
         if w > 0.0:
-            # [시선 우선 보정] 좌우 오차(err_lat)를 카메라 시선 회전(dphi_des)으로 직접 변환
             dphi_des = self.left_sign * self._soft_gain(err_lat, self.kp_gaze) * dt
 
-            # [탈출 바이어스] 좌우 오차가 있을 때 q2가 +/-pi 경계에서 펴지는 쪽(|sin(q2)| 증가)으로 유도
-            if abs(err_lat) > 0.0:
+            # 좌우 오차 또는 유지거리 밖 복귀(err_dist > 0) 시 팔이 펴지는 방향으로 유도
+            escape_err = max(abs(err_lat), max(0.0, err_dist))
+            if escape_err > 0.0:
                 q2_wrapped = wrap_to_pi(self.q2_cmd)
                 unfold_dir = -1.0 if q2_wrapped >= 0.0 else 1.0
-                lat_scale = min(1.0, abs(err_lat) / 0.03)
-                dq2_unfold = unfold_dir * self.unfold_gain * w * lat_scale * dt
+                escape_scale = min(1.0, escape_err / 0.03)
+                dq2_unfold = unfold_dir * self.unfold_gain * w * escape_scale * dt
             else:
                 dq2_unfold = 0.0
 
-            # q1은 시선 목표(dphi_des)를 맞추면서 q2가 펴지는 만큼을 보상 (dq1 + dq2 = dphi_des)
             dq1_inner = dphi_des - dq2_unfold
             dq2_inner = dq2_unfold
 
@@ -203,17 +273,11 @@ class ControlNode(Node):
         self.q1_cmd = self._smooth_step(self.q1_cmd, self.q1_cmd + dq1_blend)
         self.q2_cmd = self._smooth_step(self.q2_cmd, self.q2_cmd + dq2_blend)
 
-        # 안쪽 탈출 보정이 작동하는 동안 target 좌표를 현재 명령 FK와 동기화해 복귀 지연 방지
         if w > 0.0:
-            fk_x, fk_y, _ = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
-            self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(fk_x, fk_y)
+            new_x, new_y, _ = self.ik.forward_kinematics(self.q1_cmd, self.q2_cmd)
+            self.target_x, self.target_y, _ = self.ik.clamp_to_workspace(new_x, new_y)
 
-        msg = CMD()
-        msg.xdes = float(self.target_x)
-        msg.ydes = float(self.target_y)
-        msg.q1des = float(self.q1_cmd)
-        msg.q2des = float(self.q2_cmd)
-        self.cmd_pub.publish(msg)
+        self._publish_cmd()
 
 
 def main(args=None):
