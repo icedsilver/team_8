@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+from matplotlib.colors import ListedColormap
+from matplotlib.patches import Polygon, Patch
+
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+
+from sensor_msgs.msg import JointState
+
+
+class WorkspaceVisualizer(Node):
+
+    def __init__(self):
+        super().__init__('workspace_visualizer')
+
+        # ==========================================
+        # Robot parameters
+        # ==========================================
+
+        self.L1 = float(
+            self.declare_parameter('l1', 0.143).value
+        )
+
+        self.L2 = float(
+            self.declare_parameter('l2', 0.102).value
+        )
+
+        # Joint limits (rad)
+        self.q1_min = -2.8
+        self.q1_max = 2.8
+
+        self.q2_min = -2.8
+        self.q2_max = 2.8
+
+        # Joint2 초기 각도 보정
+        self.q2_offset = 0.0
+
+        # Workspace transparency
+        self.workspace_alpha = 0.12
+
+        # Camera size (시각화용)
+        self.camera_width = 0.09
+        self.camera_depth = 0.025
+
+        # Current joint position
+        self.q1 = None
+        self.q2 = None
+
+        # ==========================================
+        # ROS2 Subscriber
+        # ==========================================
+
+        qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT
+        )
+
+        self.subscription = self.create_subscription(
+            JointState,
+            'joint_states',
+            self.joint_state_callback,
+            qos
+        )
+
+        # ==========================================
+        # Matplotlib setting
+        # ==========================================
+
+        self.fig, self.ax = plt.subplots(
+            figsize=(8, 8)
+        )
+
+        self.fig.canvas.manager.set_window_title(
+            '2-Link Robot Workspace'
+        )
+
+        self.ax.set_title(
+            '2-Link Manipulator Workspace'
+        )
+
+        self.ax.set_xlabel('X [m]')
+        self.ax.set_ylabel('Y [m]')
+
+        self.ax.set_aspect('equal')
+
+        limit = self.L1 + self.L2 + 0.05
+
+        self.ax.set_xlim(-limit, limit)
+        self.ax.set_ylim(-limit, limit)
+
+        self.ax.grid(True, alpha=0.15)
+
+        self.ax.axhline(
+            0, color='gray', linewidth=0.7
+        )
+
+        self.ax.axvline(
+            0, color='gray', linewidth=0.7
+        )
+
+        # Workspace 계산 및 표시
+        self.draw_workspace()
+
+        # ==========================================
+        # Robot visualization
+        # ==========================================
+
+        # Link1
+        self.link1, = self.ax.plot(
+            [], [],
+            color='royalblue',
+            linewidth=7,
+            solid_capstyle='round',
+            label='Link1',
+            zorder=3
+        )
+
+        # Link2
+        self.link2, = self.ax.plot(
+            [], [],
+            color='dimgray',
+            linewidth=7,
+            solid_capstyle='round',
+            label='Link2',
+            zorder=3
+        )
+
+        # Joint1, Joint2
+        self.joints, = self.ax.plot(
+            [], [],
+            'o',
+            color='black',
+            markersize=9,
+            zorder=4
+        )
+
+        # Camera body
+        self.camera = Polygon(
+            np.zeros((4, 2)),
+            closed=True,
+            facecolor='silver',
+            edgecolor='dimgray',
+            linewidth=1.5,
+            zorder=5
+        )
+
+        self.camera.set_visible(False)
+        self.ax.add_patch(self.camera)
+
+        # End Effector
+        self.ee, = self.ax.plot(
+            [], [],
+            'ro',
+            markersize=5,
+            label='End Effector',
+            zorder=6
+        )
+
+        # Camera forward direction
+        self.camera_direction, = self.ax.plot(
+            [], [],
+            color='red',
+            linewidth=2,
+            zorder=6
+        )
+
+        # Information
+        self.info = self.ax.text(
+            0.03,
+            0.97,
+            'Waiting for joint_states...',
+            transform=self.ax.transAxes,
+            verticalalignment='top',
+            fontsize=10
+        )
+
+        # Legend
+        workspace_patch = Patch(
+            facecolor='cornflowerblue',
+            alpha=self.workspace_alpha,
+            label='Workspace'
+        )
+
+        self.ax.legend(
+            handles=[
+                workspace_patch,
+                self.link1,
+                self.link2,
+                self.ee
+            ],
+            loc='lower right'
+        )
+
+        # ==========================================
+        # GUI Timer (approximately 30 Hz)
+        # ==========================================
+
+        self.gui_timer = self.fig.canvas.new_timer(
+            interval=33
+        )
+
+        self.gui_timer.add_callback(
+            self.update_plot
+        )
+
+        self.gui_timer.start()
+
+        self.get_logger().info(
+            'Workspace Visualizer Started'
+        )
+
+    # ==============================================
+    # JointState Subscriber
+    # ==============================================
+
+    def joint_state_callback(self, msg):
+
+        try:
+            idx1 = msg.name.index('joint1')
+            idx2 = msg.name.index('joint2')
+
+            q1 = float(msg.position[idx1])
+            q2 = float(msg.position[idx2])
+
+        except (ValueError, IndexError):
+            return
+
+        if not np.all(np.isfinite([q1, q2])):
+            return
+
+        self.q1 = q1
+        self.q2 = q2
+
+    # ==============================================
+    # Forward Kinematics
+    # ==============================================
+
+    def forward_kinematics(self, q1, q2):
+
+        theta = q1 + q2 + self.q2_offset
+
+        # Joint2 position
+        x1 = self.L1 * np.cos(q1)
+        y1 = self.L1 * np.sin(q1)
+
+        # End Effector position
+        x2 = x1 + self.L2 * np.cos(theta)
+        y2 = y1 + self.L2 * np.sin(theta)
+
+        return x1, y1, x2, y2, theta
+
+    # ==============================================
+    # Joint limits check
+    # ==============================================
+
+    @staticmethod
+    def angle_in_limits(angle, lower, upper):
+
+        # 2*pi만큼 차이나는 동치 각도도 고려
+        relative_angle = (
+            angle - lower
+        ) % (2.0 * np.pi)
+
+        return relative_angle <= (
+            upper - lower + 1e-9
+        )
+
+    # ==============================================
+    # Workspace calculation (only once)
+    # ==============================================
+
+    def draw_workspace(self):
+
+        reach = self.L1 + self.L2
+
+        resolution = 400
+
+        edges = np.linspace(
+            -reach, reach, resolution + 1
+        )
+
+        centers = (
+            edges[:-1] + edges[1:]
+        ) / 2.0
+
+        X, Y = np.meshgrid(centers, centers)
+
+        # Cosine law
+        D = (
+            X**2 + Y**2
+            - self.L1**2 - self.L2**2
+        ) / (2.0 * self.L1 * self.L2)
+
+        # Geometrically reachable points
+        valid_distance = (
+            (D >= -1.0) & (D <= 1.0)
+        )
+
+        D = np.clip(D, -1.0, 1.0)
+
+        workspace = np.zeros(
+            X.shape, dtype=bool
+        )
+
+        # Elbow-up / Elbow-down
+        for sign in [1.0, -1.0]:
+
+            q2_geom = sign * np.arccos(D)
+
+            q1 = np.arctan2(
+                Y, X
+            ) - np.arctan2(
+                self.L2 * np.sin(q2_geom),
+                self.L1
+                + self.L2 * np.cos(q2_geom)
+            )
+
+            q2 = q2_geom - self.q2_offset
+
+            # Joint limits
+            valid_q1 = self.angle_in_limits(
+                q1,
+                self.q1_min,
+                self.q1_max
+            )
+
+            valid_q2 = self.angle_in_limits(
+                q2,
+                self.q2_min,
+                self.q2_max
+            )
+
+            workspace |= (
+                valid_distance
+                & valid_q1
+                & valid_q2
+            )
+
+        # 도달 불가능한 영역은 투명하게 처리
+        workspace_img = np.ma.masked_where(
+            ~workspace,
+            workspace.astype(float)
+        )
+
+        self.ax.imshow(
+            workspace_img,
+            extent=[
+                -reach, reach,
+                -reach, reach
+            ],
+            origin='lower',
+            cmap=ListedColormap(
+                ['cornflowerblue']
+            ),
+            interpolation='nearest',
+            alpha=self.workspace_alpha,
+            zorder=0
+        )
+
+        self.get_logger().info(
+            'Workspace calculation completed'
+        )
+
+    # ==============================================
+    # Camera visualization
+    # ==============================================
+
+    def update_camera(self, x, y, theta):
+
+        # Camera local vertices
+        vertices = np.array([
+            [
+                -self.camera_depth / 2,
+                -self.camera_width / 2
+            ],
+            [
+                 self.camera_depth / 2,
+                -self.camera_width / 2
+            ],
+            [
+                 self.camera_depth / 2,
+                 self.camera_width / 2
+            ],
+            [
+                -self.camera_depth / 2,
+                 self.camera_width / 2
+            ]
+        ])
+
+        # Rotation matrix
+        R = np.array([
+            [np.cos(theta), -np.sin(theta)],
+            [np.sin(theta),  np.cos(theta)]
+        ])
+
+        # Camera frame -> Base frame
+        vertices = (
+            vertices @ R.T
+            + np.array([x, y])
+        )
+
+        self.camera.set_xy(vertices)
+        self.camera.set_visible(True)
+
+    # ==============================================
+    # Real-time plot update
+    # ==============================================
+
+    def update_plot(self):
+
+        if not rclpy.ok():
+            plt.close(self.fig)
+            return False
+
+        # ROS2 메시지 수신
+        rclpy.spin_once(
+            self,
+            timeout_sec=0.0
+        )
+
+        if self.q1 is None or self.q2 is None:
+            return
+
+        # Forward Kinematics
+        x1, y1, x2, y2, theta = \
+            self.forward_kinematics(
+                self.q1, self.q2
+            )
+
+        # Link1
+        self.link1.set_data(
+            [0.0, x1],
+            [0.0, y1]
+        )
+
+        # Link2
+        self.link2.set_data(
+            [x1, x2],
+            [y1, y2]
+        )
+
+        # Joint positions
+        self.joints.set_data(
+            [0.0, x1],
+            [0.0, y1]
+        )
+
+        # End Effector
+        self.ee.set_data(
+            [x2], [y2]
+        )
+
+        # Camera position and orientation
+        self.update_camera(
+            x2, y2, theta
+        )
+
+        # Camera forward direction
+        direction_length = 0.035
+
+        self.camera_direction.set_data(
+            [
+                x2,
+                x2 + direction_length * np.cos(theta)
+            ],
+            [
+                y2,
+                y2 + direction_length * np.sin(theta)
+            ]
+        )
+
+        # Display current joint and EE position
+        self.info.set_text(
+            f'Joint1: {np.degrees(self.q1):.2f} deg\n'
+            f'Joint2: {np.degrees(self.q2):.2f} deg\n\n'
+            f'EE X: {x2:.4f} m\n'
+            f'EE Y: {y2:.4f} m'
+        )
+
+        self.fig.canvas.draw_idle()
+
+
+def main(args=None):
+
+    rclpy.init(args=args)
+
+    node = WorkspaceVisualizer()
+
+    try:
+        plt.show()
+
+    except KeyboardInterrupt:
+        pass
+
+    finally:
+        node.gui_timer.stop()
+        plt.close('all')
+        node.destroy_node()
+
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
