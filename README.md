@@ -464,13 +464,21 @@ QoS profile:
 추가
 
 #package.xml 수정
-> <exec_depend>sensor_msgs</exec_depend>\n
-> <exec_depend>python3-numpy</exec_depend>\n
+> <exec_depend>sensor_msgs</exec_depend>
+
+> <exec_depend>python3-numpy</exec_depend>
+
 > <exec_depend>python3-matplotlib</exec_depend>
 추가
 
 #setup.py 수정
 > 'workspace_visualizer = twolink_gazebo.workspace_visualizer:main',
+
+#실행권한 부여
+터미널에 입력
+>chmod +x /home/(사용자명)/ros2_ws/src/twolink_gazebo/twolink_gazebo/workspace_visualizer.py
+colcon build
+source install/setup.bash
 
 d435i.STL파일 ros2_ws/src/twolink_gazebo/meshes에 추가
 twolinkbot.urdf.xacro 수정
